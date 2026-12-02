@@ -223,6 +223,7 @@ mod tests {
 
     fn entry(path: &str, kind: EntryKind, inode: u64) -> CatalogEntry {
         CatalogEntry {
+            sharing: crate::model::BlockSharing::default(),
             relative_path: path.to_owned(),
             name: path.rsplit('/').next().unwrap_or(path).to_owned(),
             identity: FileIdentity { device: 1, inode },

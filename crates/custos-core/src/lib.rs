@@ -18,7 +18,7 @@ pub use coverage::{CoverageGap, CoverageNote, HostFacts, ProcessObservation, Vol
 pub use finding::{Finding, FindingKind, LifecycleState, PlannedAction, Reason};
 pub use inventory::{ActivityEvidence, AgentCount, AgentFamily, AgentLayout, AgentReducer, AgentReport};
 pub use model::{
-    CatalogEntry, DirectoryJob, EntryKind, FileIdentity, PathScope, ScanBudget, StorageTotals,
+    BlockSharing, CatalogEntry, DirectoryJob, EntryKind, FileIdentity, PathScope, ScanBudget, StorageTotals,
     TotalsAccumulator,
 };
 pub use plan::{CleanupPlan, PLAN_STATEMENT};

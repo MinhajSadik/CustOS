@@ -75,6 +75,14 @@ fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
     println!("Logical bytes: {}", bytes(totals.named_logical_bytes));
     println!("Unique logical bytes: {}", bytes(totals.unique_logical_bytes));
     println!("Unique allocated bytes: {}", bytes(totals.unique_allocated_bytes));
+    println!("Unshared allocated bytes: {}", bytes(totals.unique_private_bytes));
+    if totals.private_size_unknown > 0 {
+        println!(
+            "Unshared size not reported for {} files",
+            totals.private_size_unknown
+        );
+    }
+    println!("Files that may share blocks: {}", totals.may_share_block_files);
     println!("Potentially reclaimable: none qualified");
     println!();
     println!("{}", plan.statement);

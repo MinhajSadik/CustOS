@@ -95,6 +95,9 @@ public struct StorageTotals: Codable, Hashable, Sendable {
     public var symlinks: UInt64
     public var otherEntries: UInt64
     public var allocationUnknown: UInt64
+    public var uniquePrivateBytes: Int64
+    public var privateSizeUnknown: UInt64
+    public var mayShareBlockFiles: UInt64
 }
 
 public struct VolumeReading: Codable, Hashable, Sendable {

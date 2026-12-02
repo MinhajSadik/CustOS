@@ -436,6 +436,7 @@ mod tests {
 
     fn entry(path: &str, kind: EntryKind) -> CatalogEntry {
         CatalogEntry {
+            sharing: crate::model::BlockSharing::default(),
             relative_path: path.to_owned(),
             name: path.rsplit('/').next().unwrap_or(path).to_owned(),
             identity: FileIdentity {

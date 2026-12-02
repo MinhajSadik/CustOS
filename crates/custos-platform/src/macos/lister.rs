@@ -3,7 +3,7 @@ use std::fs;
 use std::os::fd::{AsFd, OwnedFd};
 
 use custos_core::{
-    Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, EntryKind, FileIdentity,
+    BlockSharing, Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, EntryKind, FileIdentity,
 };
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat};
@@ -110,6 +110,7 @@ pub(crate) fn prepare_root(path: &str) -> Result<PreparedRoot<MacRoot>, Coverage
             allocated_bytes: None,
             link_count: u64::from(opened.st_nlink),
             depth: 0,
+            sharing: BlockSharing::default(),
         },
         notes,
     })
@@ -265,6 +266,16 @@ pub(crate) fn list(root: &MacRoot, job: &DirectoryJob, cancel: &CancelToken) -> 
                 continue;
             }
         };
+        let sharing = if FileType::from_raw_mode(child.st_mode) != FileType::RegularFile {
+            BlockSharing::default()
+        } else if child.st_blocks <= 0 {
+            BlockSharing::none_allocated()
+        } else {
+            match directory.fd() {
+                Ok(directory_fd) => super::attributes::block_sharing(directory_fd, name, child.st_ino),
+                Err(_) => BlockSharing::default(),
+            }
+        };
         let Ok(name) = name.to_str() else {
             unreadable_name = true;
             continue;
@@ -286,6 +297,7 @@ pub(crate) fn list(root: &MacRoot, job: &DirectoryJob, cancel: &CancelToken) -> 
             },
             link_count: u64::from(child.st_nlink),
             depth: job.depth + 1,
+            sharing,
         });
         if entry_kind == EntryKind::Directory {
             if child.st_dev != opened.st_dev {
@@ -441,6 +453,76 @@ mod tests {
             custos_core::CapabilityStatus::Available
         );
         assert!(prepare_root(temp.path().to_str().expect("utf8")).is_ok());
+    }
+
+    #[test]
+    fn clones_compression_and_empty_files_are_accounted_per_file() {
+        let temp = tempfile::tempdir().expect("temp");
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let noise: Vec<u8> = (0..1024 * 1024)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state.to_le_bytes()[0]
+            })
+            .collect();
+        fs::write(temp.path().join("original.bin"), &noise).expect("original");
+        let cloned = std::process::Command::new("/bin/cp")
+            .arg("-c")
+            .arg(temp.path().join("original.bin"))
+            .arg(temp.path().join("clone.bin"))
+            .status()
+            .expect("cp");
+        assert!(cloned.success());
+        fs::write(temp.path().join("plain.txt"), vec![b'a'; 2 * 1024 * 1024]).expect("plain");
+        let compressed = std::process::Command::new("/usr/bin/ditto")
+            .arg("--noclone")
+            .arg("--hfsCompression")
+            .arg(temp.path().join("plain.txt"))
+            .arg(temp.path().join("compressed.txt"))
+            .status()
+            .expect("ditto");
+        assert!(compressed.success());
+        fs::write(temp.path().join("empty"), b"").expect("empty");
+        {
+            use std::io::Write;
+            let mut unshared = fs::File::create_new(temp.path().join("unshared.bin")).expect("unshared");
+            unshared.write_all(&noise[..256 * 1024]).expect("write");
+            unshared.sync_all().expect("sync");
+        }
+        let root = prepare_root(temp.path().to_str().expect("utf8")).expect("root");
+        let page = list(&root.handle, &root.job, &CancelToken::new());
+        let entry = |name: &str| {
+            page.entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .expect(name)
+                .clone()
+        };
+        let original = entry("original.bin");
+        let clone = entry("clone.bin");
+        for shared in [&original, &clone] {
+            assert_eq!(shared.sharing.may_share_blocks, Some(true), "{shared:?}");
+            let private = shared.sharing.private_bytes.expect("private size");
+            assert!(private < shared.allocated_bytes.expect("allocated"), "{shared:?}");
+        }
+        let unshared = entry("unshared.bin");
+        assert_eq!(unshared.sharing.may_share_blocks, Some(false), "{unshared:?}");
+        assert_eq!(
+            unshared.sharing.private_bytes, unshared.allocated_bytes,
+            "{unshared:?}"
+        );
+        let squeezed = entry("compressed.txt");
+        assert_eq!(squeezed.logical_bytes, 2 * 1024 * 1024);
+        assert!(
+            squeezed.allocated_bytes.expect("allocated") < squeezed.logical_bytes,
+            "{squeezed:?}"
+        );
+        assert_eq!(
+            entry("empty").sharing,
+            custos_core::BlockSharing::none_allocated()
+        );
     }
 
     #[test]

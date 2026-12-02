@@ -15,6 +15,7 @@ fn synthetic_entries(projects: u64) -> Vec<CatalogEntry> {
         let name = path.rsplit('/').next().unwrap_or("").to_owned();
         let depth = path.matches('/').count() as u32 + 1;
         entries.push(CatalogEntry {
+            sharing: custos_core::BlockSharing::default(),
             relative_path: path,
             name,
             identity: FileIdentity { device: 1, inode },

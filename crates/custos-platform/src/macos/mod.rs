@@ -1,3 +1,5 @@
+#[allow(unsafe_code)]
+mod attributes;
 mod lister;
 mod probes;
 #[allow(unsafe_code)]

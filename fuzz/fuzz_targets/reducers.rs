@@ -19,6 +19,7 @@ fuzz_target!(|data: &[u8]| {
     let mut agents = AgentReducer::new(root);
     let mut totals = TotalsAccumulator::new();
     let root_entry = CatalogEntry {
+            sharing: custos_core::BlockSharing::default(),
         relative_path: String::new(),
         name: root.to_owned(),
         identity: FileIdentity { device: 1, inode: 1 },
@@ -46,6 +47,7 @@ fuzz_target!(|data: &[u8]| {
         }
         let inode = if chunk[3] % 7 == 0 { 2 } else { index as u64 + 3 };
         let entry = CatalogEntry {
+            sharing: custos_core::BlockSharing::default(),
             relative_path: relative_path.clone(),
             name: name.to_owned(),
             identity: FileIdentity { device: 1, inode },

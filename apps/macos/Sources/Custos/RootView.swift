@@ -140,6 +140,8 @@ struct OverviewPane: View {
                 row("Logical bytes", ByteText.binary(snapshot.totals.namedLogicalBytes), "Sum of regular-file lengths. Hard links are counted once per name.")
                 row("Unique logical bytes", ByteText.binary(snapshot.totals.uniqueLogicalBytes), "Each file identity is counted once.")
                 row("Unique allocated bytes", ByteText.binary(snapshot.totals.uniqueAllocatedBytes), "Allocated blocks reported for each unique regular file. Clones, snapshots, and shared extents can still share physical space.")
+                row("Unshared allocated bytes", ByteText.binary(snapshot.totals.uniquePrivateBytes), privateBytesHelp(snapshot.totals))
+                row("Files that may share blocks", "\(snapshot.totals.mayShareBlockFiles)", "Unique regular files that APFS marks as possibly sharing blocks with another file, for example a clone.")
                 row("Potentially reclaimable", "None qualified", "No resource class is approved for cleanup.")
                 row("In quarantine", "Not enabled", "Quarantine is not available in this version.")
                 row("Observed free-space change", "Not measured", "A same-volume move would not be counted as freed space.")
@@ -190,6 +192,12 @@ struct OverviewPane: View {
                 }
             }
         }
+    }
+
+    private func privateBytesHelp(_ totals: StorageTotals) -> String {
+        let meaning = "Bytes of each unique regular file that APFS reports are not held by a clone or snapshot. This is not space Custos can reclaim."
+        guard totals.privateSizeUnknown > 0 else { return meaning }
+        return meaning + " The file system did not report this for \(totals.privateSizeUnknown) files, so they are not included."
     }
 
     private func row(_ label: String, _ value: String, _ help: String) -> some View {

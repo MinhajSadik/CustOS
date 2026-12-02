@@ -21,6 +21,21 @@ pub enum EntryKind {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BlockSharing {
+    pub private_bytes: Option<i64>,
+    pub may_share_blocks: Option<bool>,
+}
+
+impl BlockSharing {
+    pub fn none_allocated() -> Self {
+        Self {
+            private_bytes: Some(0),
+            may_share_blocks: Some(false),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogEntry {
     pub relative_path: String,
@@ -31,6 +46,7 @@ pub struct CatalogEntry {
     pub allocated_bytes: Option<i64>,
     pub link_count: u64,
     pub depth: u32,
+    pub sharing: BlockSharing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +68,9 @@ pub struct StorageTotals {
     pub symlinks: u64,
     pub other_entries: u64,
     pub allocation_unknown: u64,
+    pub unique_private_bytes: i64,
+    pub private_size_unknown: u64,
+    pub may_share_block_files: u64,
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +100,15 @@ impl TotalsAccumulator {
                                 totals.unique_allocated_bytes.saturating_add(allocated);
                         }
                         None => totals.allocation_unknown += 1,
+                    }
+                    match entry.sharing.private_bytes {
+                        Some(private) => {
+                            totals.unique_private_bytes = totals.unique_private_bytes.saturating_add(private);
+                        }
+                        None => totals.private_size_unknown += 1,
+                    }
+                    if entry.sharing.may_share_blocks == Some(true) {
+                        totals.may_share_block_files += 1;
                     }
                 }
             }
@@ -168,6 +196,7 @@ mod tests {
 
     fn regular(path: &str, identity: FileIdentity, logical: i64, allocated: Option<i64>) -> CatalogEntry {
         CatalogEntry {
+            sharing: BlockSharing::default(),
             relative_path: path.to_owned(),
             name: path.rsplit('/').next().unwrap_or(path).to_owned(),
             identity,
@@ -218,6 +247,43 @@ mod tests {
         assert_eq!(totals.unique_allocated_bytes, 80);
         assert_eq!(totals.unique_regular_files, 2);
         assert_eq!(totals.allocation_unknown, 1);
+    }
+
+    #[test]
+    fn private_bytes_and_shared_files_are_counted_once_per_identity() {
+        let shared = BlockSharing {
+            private_bytes: Some(4096),
+            may_share_blocks: Some(true),
+        };
+        let unshared = BlockSharing {
+            private_bytes: Some(8192),
+            may_share_blocks: Some(false),
+        };
+        let identity = FileIdentity { device: 1, inode: 20 };
+        let mut totals = TotalsAccumulator::new();
+        for (path, file, sharing) in [
+            ("clone", identity, shared),
+            ("clone-link", identity, shared),
+            ("plain", FileIdentity { device: 1, inode: 21 }, unshared),
+            (
+                "unknown",
+                FileIdentity { device: 1, inode: 22 },
+                BlockSharing::default(),
+            ),
+            (
+                "empty",
+                FileIdentity { device: 1, inode: 23 },
+                BlockSharing::none_allocated(),
+            ),
+        ] {
+            let mut entry = regular(path, file, 16384, Some(16384));
+            entry.sharing = sharing;
+            totals.include(&entry);
+        }
+        let totals = totals.finish();
+        assert_eq!(totals.unique_private_bytes, 4096 + 8192);
+        assert_eq!(totals.private_size_unknown, 1);
+        assert_eq!(totals.may_share_block_files, 1);
     }
 
     #[test]
