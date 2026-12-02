@@ -15,7 +15,7 @@ struct RootView: View {
             .listStyle(.sidebar)
         } detail: {
             detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .onAppear { model.registerWindowOpener(openWindow) }
     }

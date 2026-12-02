@@ -202,6 +202,41 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertEqual(model.statusLine, "\(name): visited 2 entries, complete")
     }
 
+    private func modelWithManyFindings(_ count: Int) async throws -> AppModel {
+        let tree = try makeTemp()
+        for index in 0..<count {
+            try write("x", tree.appendingPathComponent("project-\(index)/.env"))
+        }
+        let model = AppModel(stateDirectory: try makeTemp())
+        model.addGrant(path: tree.path)
+        model.scanSelected()
+        for _ in 0..<500 where model.selectedSnapshot == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.selectedSnapshot?.findings.count, count)
+        return model
+    }
+
+    private func requiredSize(_ model: AppModel, _ section: AppSection) -> (fitting: NSSize, intrinsic: NSSize) {
+        model.section = section
+        let hosting = NSHostingView(rootView: RootView(model: model))
+        hosting.frame = NSRect(x: 0, y: 0, width: 1100, height: 720)
+        hosting.layoutSubtreeIfNeeded()
+        return (hosting.fittingSize, hosting.intrinsicContentSize)
+    }
+
+    func testNoPaneRequiresAWindowTallerThanASmallScreen() async throws {
+        let model = try await modelWithManyFindings(400)
+        var report: [String] = []
+        for section in AppSection.allCases {
+            let size = requiredSize(model, section)
+            report.append("\(section.rawValue): fitting \(size.fitting) intrinsic \(size.intrinsic)")
+        }
+        let cleanup = requiredSize(model, .cleanup)
+        XCTAssertLessThanOrEqual(cleanup.fitting.height, 800, report.joined(separator: "; "))
+        XCTAssertLessThanOrEqual(max(cleanup.intrinsic.height, 0), 800, report.joined(separator: "; "))
+    }
+
     func testModelScansThroughTheRustCoreAndEveryPaneRenders() async throws {
         let state = try makeTemp()
         let tree = try makeTemp()
