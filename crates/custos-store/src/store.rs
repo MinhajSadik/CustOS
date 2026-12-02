@@ -2,7 +2,7 @@ use std::fs::{self, DirBuilder, File};
 use std::io::{ErrorKind, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
@@ -84,19 +84,54 @@ fn system_code(error: &std::io::Error) -> i32 {
     error.raw_os_error().unwrap_or(0)
 }
 
+const ISOLATION_REFUSAL: &str =
+    "Test isolation is on, so Custos refused to open a settings folder under Library/Application Support.";
+
+fn resolved_settings_path(directory: &Path, current: &Path) -> PathBuf {
+    let absolute = if directory.is_absolute() {
+        directory.to_path_buf()
+    } else {
+        current.join(directory)
+    };
+    let parts: Vec<Component<'_>> = absolute.components().collect();
+    for split in (1..=parts.len()).rev() {
+        let prefix: PathBuf = parts[..split].iter().collect();
+        let Ok(mut resolved) = fs::canonicalize(&prefix) else {
+            continue;
+        };
+        for part in &parts[split..] {
+            match part {
+                Component::Normal(name) => resolved.push(name),
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+            }
+        }
+        return resolved;
+    }
+    absolute
+}
+
+fn is_production_settings_path(path: &Path) -> bool {
+    path.to_string_lossy()
+        .to_lowercase()
+        .contains(&PRODUCTION_SETTINGS_MARKER.to_lowercase())
+}
+
 fn refuse_production_settings_when_isolated(directory: &Path) -> Result<(), String> {
     if std::env::var_os(TEST_ISOLATION_VARIABLE).is_none() {
         return Ok(());
     }
-    let named = directory.to_string_lossy().contains(PRODUCTION_SETTINGS_MARKER);
-    let resolved = fs::canonicalize(directory)
-        .map(|path| path.to_string_lossy().contains(PRODUCTION_SETTINGS_MARKER))
-        .unwrap_or(false);
-    if named || resolved {
-        return Err(
-            "Test isolation is on, so Custos refused to open a settings folder under Library/Application Support."
-                .to_owned(),
-        );
+    let current = match std::env::current_dir() {
+        Ok(current) => current,
+        Err(_) if directory.is_absolute() => PathBuf::from("/"),
+        Err(_) => return Err(ISOLATION_REFUSAL.to_owned()),
+    };
+    if is_production_settings_path(directory)
+        || is_production_settings_path(&resolved_settings_path(directory, &current))
+    {
+        return Err(ISOLATION_REFUSAL.to_owned());
     }
     Ok(())
 }
@@ -118,6 +153,7 @@ impl Identity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenStage {
+    FolderChecked,
     DatabasePrepared,
     DatabaseIdentified,
 }
@@ -130,6 +166,7 @@ struct SettingsFolder {
 
 const CHANGED_WHILE_OPENING: &str =
     "The settings database changed while Custos was opening it. It was left unchanged.";
+const CHANGED_AFTER_SETUP: &str = "The settings database changed while Custos was setting it up, so Custos stopped using it. Settings will not be saved.";
 
 #[cfg(target_os = "macos")]
 fn no_symlinks() -> OFlags {
@@ -141,15 +178,21 @@ fn no_symlinks() -> OFlags {
     OFlags::NOFOLLOW
 }
 
-fn open_settings_folder(directory: &Path) -> Result<SettingsFolder, String> {
-    match fs::symlink_metadata(directory) {
+fn open_settings_folder(
+    directory: &Path,
+    observe: &mut dyn FnMut(OpenStage, &Path),
+) -> Result<SettingsFolder, String> {
+    let checked = match fs::symlink_metadata(directory) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err("The settings folder is a symbolic link. Custos will not follow it.".to_owned());
         }
         Ok(metadata) if !metadata.is_dir() => {
             return Err("The settings location is not a folder. It was left unchanged.".to_owned());
         }
-        Ok(_) => {}
+        Ok(metadata) => Some(Identity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             DirBuilder::new()
                 .recursive(true)
@@ -161,6 +204,7 @@ fn open_settings_folder(directory: &Path) -> Result<SettingsFolder, String> {
                         system_code(&error)
                     )
                 })?;
+            None
         }
         Err(error) => {
             return Err(format!(
@@ -168,20 +212,45 @@ fn open_settings_folder(directory: &Path) -> Result<SettingsFolder, String> {
                 system_code(&error)
             ));
         }
-    }
-    let path = fs::canonicalize(directory).map_err(|error| {
+    };
+    let parts: Vec<Component<'_>> = directory.components().collect();
+    let Some((Component::Normal(leaf), parent_parts)) = parts.split_last() else {
+        return Err("The settings folder must be named by an ordinary path.".to_owned());
+    };
+    let parent: PathBuf = if parent_parts.is_empty() {
+        PathBuf::from(".")
+    } else {
+        parent_parts.iter().collect()
+    };
+    let parent_path = fs::canonicalize(&parent).map_err(|error| {
         format!(
             "Custos could not resolve its settings folder (system code {}).",
             system_code(&error)
         )
     })?;
-    let descriptor = rustix::fs::open(
-        &path,
+    let path = parent_path.join(leaf);
+    observe(OpenStage::FolderChecked, &path);
+    let parent_descriptor = rustix::fs::open(
+        &parent_path,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | no_symlinks(),
         Mode::empty(),
     )
     .map_err(|errno| {
-        if errno == Errno::LOOP {
+        format!(
+            "Custos could not open the folder that holds its settings (system code {}).",
+            errno.raw_os_error()
+        )
+    })?;
+    let descriptor = rustix::fs::openat(
+        &parent_descriptor,
+        *leaf,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )
+    .map_err(|errno| {
+        let is_symlink = rustix::fs::statat(&parent_descriptor, *leaf, AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Symlink);
+        if errno == Errno::LOOP || is_symlink {
             "The settings folder is a symbolic link. Custos will not follow it.".to_owned()
         } else {
             format!(
@@ -196,7 +265,9 @@ fn open_settings_folder(directory: &Path) -> Result<SettingsFolder, String> {
             errno.raw_os_error()
         )
     })?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Directory
+        || checked.is_some_and(|expected| expected != Identity::of(&stat))
+    {
         return Err("The settings folder changed while Custos was opening it.".to_owned());
     }
     rustix::fs::fchmod(&descriptor, Mode::from_raw_mode(0o700)).map_err(|errno| {
@@ -553,7 +624,8 @@ impl Store {
         observe: &mut dyn FnMut(OpenStage, &Path),
     ) -> Result<(Store, PersistedState, Option<String>), String> {
         refuse_production_settings_when_isolated(directory)?;
-        let folder = open_settings_folder(directory)?;
+        let folder = open_settings_folder(directory, observe)?;
+        refuse_production_settings_when_isolated(&folder.path)?;
         let database_path = folder.path.join(DATABASE_NAME);
         prepare_database_file(&folder)?;
         observe(OpenStage::DatabasePrepared, &folder.path);
@@ -578,6 +650,7 @@ impl Store {
             .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
             .map_err(|_| unreadable())?;
         let mut notice = None;
+        let mut created = false;
         if application_id == 0 && user_version == 0 && tables == 0 {
             let import = match read_legacy(&folder) {
                 Ok(None) => (LegacyImport::Absent, PersistedState::default()),
@@ -630,6 +703,7 @@ impl Store {
                 "Custos could not initialise its settings database. It was left unchanged.".to_owned()
             })?;
             notice = message.map(|(text, _)| text);
+            created = true;
         } else if application_id != APPLICATION_ID {
             return Err("The settings database was not written by Custos. It was left unchanged.".to_owned());
         } else if user_version > STORE_SCHEMA_VERSION {
@@ -640,7 +714,13 @@ impl Store {
             return Err("The settings database is incomplete. It was left unchanged.".to_owned());
         }
         let state = load_state(&connection).map_err(|_| unreadable())?;
-        verify_unchanged(&folder, identity)?;
+        verify_unchanged(&folder, identity).map_err(|reason| {
+            if created {
+                CHANGED_AFTER_SETUP.to_owned()
+            } else {
+                reason
+            }
+        })?;
         rustix::fs::fchmod(&database_descriptor, Mode::from_raw_mode(0o600)).map_err(|errno| {
             format!(
                 "Custos could not restrict its settings database (system code {}).",
@@ -913,6 +993,59 @@ mod tests {
         let reason = refused(&production_shaped);
         assert!(reason.contains("Test isolation is on"), "{reason}");
         assert!(!production_shaped.exists());
+    }
+
+    #[test]
+    fn isolation_guard_resolves_case_dot_dot_and_symlinked_paths() {
+        let temp = tempfile::tempdir().expect("temp");
+        let library = temp.path().join("Library");
+        let support = library.join("Application Support");
+        let lower_case = library.join("application support/Custos");
+        let reason = refused(&lower_case);
+        assert!(reason.contains("Test isolation is on"), "{reason}");
+        assert!(!library.exists());
+        let dotted = support.join("missing/../Custos");
+        let reason = refused(&dotted);
+        assert!(reason.contains("Test isolation is on"), "{reason}");
+        assert!(!library.exists());
+        fs::create_dir_all(&support).expect("support");
+        let alias = temp.path().join("alias");
+        symlink(&support, &alias).expect("symlink");
+        let reason = refused(&alias.join("Custos"));
+        assert!(reason.contains("Test isolation is on"), "{reason}");
+        assert!(!support.join("Custos").exists());
+        let current = temp.path();
+        assert!(is_production_settings_path(&resolved_settings_path(
+            Path::new("Library/Application Support/Custos"),
+            current
+        )));
+        assert!(!is_production_settings_path(&resolved_settings_path(
+            Path::new("Library/Application Support/Other"),
+            current
+        )));
+    }
+
+    #[test]
+    fn settings_folder_swapped_before_it_is_opened_is_refused() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        drop(ready(&directory));
+        let elsewhere = temp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).expect("elsewhere");
+        let reason = refused_with(&directory, OpenStage::FolderChecked, &mut |folder| {
+            fs::rename(folder, temp.path().join("Custos-moved")).expect("move");
+            symlink(&elsewhere, folder).expect("symlink");
+        });
+        assert!(reason.contains("symbolic link"), "{reason}");
+        assert!(!elsewhere.join(DATABASE_NAME).exists());
+        fs::remove_file(&directory).expect("remove link");
+        fs::rename(temp.path().join("Custos-moved"), &directory).expect("restore");
+        let reason = refused_with(&directory, OpenStage::FolderChecked, &mut |folder| {
+            fs::rename(folder, temp.path().join("Custos-moved")).expect("move");
+            fs::create_dir(folder).expect("replacement");
+        });
+        assert!(reason.contains("changed while Custos was opening it"), "{reason}");
+        assert!(!directory.join(DATABASE_NAME).exists());
     }
 
     fn refused_with(directory: &Path, stage: OpenStage, act: &mut dyn FnMut(&Path)) -> String {
