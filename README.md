@@ -57,7 +57,7 @@ Start a built app, a benchmark, or a migration check through `scripts/isolated-r
 ./scripts/isolated-run.sh build/Custos.app/Contents/MacOS/Custos
 ```
 
-Set `CUSTOS_KEEP_SANDBOX=1` to keep the disposable folder afterwards. Setting `HOME` alone is not enough, because it does not move a Mac app's Application Support folder; `CFFIXED_USER_HOME` does.
+Set `CUSTOS_KEEP_SANDBOX=1` to keep the disposable folder afterwards. Setting `HOME` alone is not enough, because it does not move a Mac app's Application Support folder; `CFFIXED_USER_HOME` does. Set `CUSTOS_KEEP_HOME=1` to redirect only the settings folder and keep your home folder; the owner check does this because the system folder picker does not open in an app whose home is redirected.
 
 ### Offline check
 
@@ -73,7 +73,7 @@ After a package build and `cargo build --release -p custos-cli`, this checks tha
 ./scripts/owner-check.sh
 ```
 
-Some checks need a person: the folder picker (it runs in a separate system process), the menu bar item, and VoiceOver. This script starts the packaged app with empty isolated settings and disposable test folders under `build/owner-check/`, prints numbered steps, and when you quit Custos from its menu bar icon it checks the saved settings and the app's lifecycle log for each step and asks you to confirm what only you can see. The Custos window can open behind Terminal; click its Dock icon if you do not see it. Ctrl-C ends the check early and the remaining steps count as not done. Your real settings are not used, and the run fails if they change. Custos runs under a sandbox profile that kills it on its first IP connection, IP bind, or DNS lookup, after the script checks that the profile kills two network controls; the folder picker runs in a separate system process that the profile does not cover.
+Some checks need a person: the folder picker (it runs in a separate system process), the menu bar item, and VoiceOver. This script starts the packaged app with empty isolated settings and disposable test folders under `build/owner-check/`, prints numbered steps, and when you quit Custos from its menu bar icon it checks the saved settings and the app's lifecycle log for each step and asks you to confirm what only you can see. The script refuses to start while Custos is running. The Custos window can open behind Terminal; if you do not see it, click the drive icon in the menu bar, then Open Custos. Do not open Custos from the Dock, Finder, or Spotlight during the check, because that starts a second copy that uses your real settings. Ctrl-C ends the check early and the remaining steps count as not done. Your real settings folder is not used, and the run fails if it changes. Your home folder is not redirected, so macOS can save the window position and the picker's last folder in Custos's preferences. Custos runs under a sandbox profile that kills it on its first IP connection, IP bind, or DNS lookup, after the script checks that the profile kills two network controls; the folder picker runs in a separate system process that the profile does not cover.
 
 The app writes quit and shutdown events to the unified log:
 
