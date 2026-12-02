@@ -1,10 +1,13 @@
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File};
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use rustix::io::Errno;
 
 use crate::legacy::{LegacyError, parse_legacy};
 use crate::state::{ActivityEvent, Exclusion, Grant, PersistedState};
@@ -98,7 +101,47 @@ fn refuse_production_settings_when_isolated(directory: &Path) -> Result<(), Stri
     Ok(())
 }
 
-fn prepare_directory(directory: &Path) -> Result<PathBuf, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Identity {
+    device: u64,
+    inode: u64,
+}
+
+impl Identity {
+    fn of(stat: &rustix::fs::Stat) -> Self {
+        Self {
+            device: stat.st_dev as u64,
+            inode: stat.st_ino,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenStage {
+    DatabasePrepared,
+    DatabaseIdentified,
+}
+
+struct SettingsFolder {
+    path: PathBuf,
+    descriptor: OwnedFd,
+    identity: Identity,
+}
+
+const CHANGED_WHILE_OPENING: &str =
+    "The settings database changed while Custos was opening it. It was left unchanged.";
+
+#[cfg(target_os = "macos")]
+fn no_symlinks() -> OFlags {
+    OFlags::NOFOLLOW_ANY
+}
+
+#[cfg(not(target_os = "macos"))]
+fn no_symlinks() -> OFlags {
+    OFlags::NOFOLLOW
+}
+
+fn open_settings_folder(directory: &Path) -> Result<SettingsFolder, String> {
     match fs::symlink_metadata(directory) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err("The settings folder is a symbolic link. Custos will not follow it.".to_owned());
@@ -126,89 +169,108 @@ fn prepare_directory(directory: &Path) -> Result<PathBuf, String> {
             ));
         }
     }
-    let metadata = fs::symlink_metadata(directory).map_err(|error| {
-        format!(
-            "Custos could not check its settings folder (system code {}).",
-            system_code(&error)
-        )
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err("The settings folder changed while Custos was opening it.".to_owned());
-    }
-    fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).map_err(|error| {
-        format!(
-            "Custos could not restrict its settings folder (system code {}).",
-            system_code(&error)
-        )
-    })?;
-    fs::canonicalize(directory).map_err(|error| {
+    let path = fs::canonicalize(directory).map_err(|error| {
         format!(
             "Custos could not resolve its settings folder (system code {}).",
             system_code(&error)
         )
+    })?;
+    let descriptor = rustix::fs::open(
+        &path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | no_symlinks(),
+        Mode::empty(),
+    )
+    .map_err(|errno| {
+        if errno == Errno::LOOP {
+            "The settings folder is a symbolic link. Custos will not follow it.".to_owned()
+        } else {
+            format!(
+                "Custos could not open its settings folder (system code {}).",
+                errno.raw_os_error()
+            )
+        }
+    })?;
+    let stat = rustix::fs::fstat(&descriptor).map_err(|errno| {
+        format!(
+            "Custos could not check its settings folder (system code {}).",
+            errno.raw_os_error()
+        )
+    })?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+        return Err("The settings folder changed while Custos was opening it.".to_owned());
+    }
+    rustix::fs::fchmod(&descriptor, Mode::from_raw_mode(0o700)).map_err(|errno| {
+        format!(
+            "Custos could not restrict its settings folder (system code {}).",
+            errno.raw_os_error()
+        )
+    })?;
+    Ok(SettingsFolder {
+        path,
+        identity: Identity::of(&stat),
+        descriptor,
     })
 }
 
-fn prepare_database_file(path: &Path) -> Result<(), String> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            Err("The settings database is a symbolic link. Custos will not follow it.".to_owned())
-        }
-        Ok(metadata) if !metadata.is_file() => {
-            Err("The settings database is not a regular file. It was left unchanged.".to_owned())
-        }
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)
-                .map_err(|error| {
-                    format!(
-                        "Custos could not create its settings database (system code {}).",
-                        system_code(&error)
-                    )
-                })?;
+fn prepare_database_file(folder: &SettingsFolder) -> Result<(), String> {
+    match rustix::fs::statat(&folder.descriptor, DATABASE_NAME, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Symlink => {
+                Err("The settings database is a symbolic link. Custos will not follow it.".to_owned())
+            }
+            FileType::RegularFile => Ok(()),
+            _ => Err("The settings database is not a regular file. It was left unchanged.".to_owned()),
+        },
+        Err(Errno::NOENT) => {
+            let created = rustix::fs::openat(
+                &folder.descriptor,
+                DATABASE_NAME,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                Mode::from_raw_mode(0o600),
+            )
+            .map_err(|errno| {
+                format!(
+                    "Custos could not create its settings database (system code {}).",
+                    errno.raw_os_error()
+                )
+            })?;
+            drop(created);
             Ok(())
         }
-        Err(error) => Err(format!(
+        Err(errno) => Err(format!(
             "Custos could not check its settings database (system code {}).",
-            system_code(&error)
+            errno.raw_os_error()
         )),
     }
 }
 
-fn read_legacy(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    let listed = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
+fn read_legacy(folder: &SettingsFolder) -> Result<Option<Vec<u8>>, String> {
+    let descriptor = match rustix::fs::openat(
+        &folder.descriptor,
+        LEGACY_STATE_NAME,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) {
+        Ok(descriptor) => descriptor,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(Errno::LOOP) => return Err("it is a symbolic link".to_owned()),
+        Err(errno) => {
             return Err(format!(
-                "it could not be checked (system code {})",
-                system_code(&error)
+                "it could not be opened (system code {})",
+                errno.raw_os_error()
             ));
         }
     };
-    if listed.file_type().is_symlink() {
-        return Err("it is a symbolic link".to_owned());
-    }
-    if !listed.is_file() {
+    let stat = rustix::fs::fstat(&descriptor)
+        .map_err(|errno| format!("it could not be checked (system code {})", errno.raw_os_error()))?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Err("it is not a regular file".to_owned());
     }
-    if listed.len() > LEGACY_MAXIMUM_BYTES {
+    if u64::try_from(stat.st_size).unwrap_or(u64::MAX) > LEGACY_MAXIMUM_BYTES {
         return Err("it is larger than 16 MiB".to_owned());
     }
-    let mut file = File::open(path)
-        .map_err(|error| format!("it could not be opened (system code {})", system_code(&error)))?;
-    let opened = file
-        .metadata()
-        .map_err(|error| format!("it could not be checked (system code {})", system_code(&error)))?;
-    if opened.dev() != listed.dev() || opened.ino() != listed.ino() {
-        return Err("it changed while Custos was reading it".to_owned());
-    }
     let mut bytes = Vec::new();
-    file.by_ref()
+    File::from(descriptor)
         .take(LEGACY_MAXIMUM_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("it could not be read (system code {})", system_code(&error)))?;
@@ -228,16 +290,66 @@ fn header_word(header: &[u8], offset: usize) -> Option<i64> {
     Some(i64::from(i32::from_be_bytes(bytes)))
 }
 
-fn identify_before_writing(path: &Path) -> Result<(), String> {
+fn current_identity(folder: &SettingsFolder) -> Option<Identity> {
+    rustix::fs::statat(&folder.descriptor, DATABASE_NAME, AtFlags::SYMLINK_NOFOLLOW)
+        .ok()
+        .filter(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile)
+        .map(|stat| Identity::of(&stat))
+}
+
+fn folder_still_in_place(folder: &SettingsFolder) -> bool {
+    fs::symlink_metadata(&folder.path)
+        .map(|metadata| {
+            !metadata.file_type().is_symlink()
+                && Identity {
+                    device: metadata.dev(),
+                    inode: metadata.ino(),
+                } == folder.identity
+        })
+        .unwrap_or(false)
+}
+
+fn verify_unchanged(folder: &SettingsFolder, expected: Identity) -> Result<(), String> {
+    if current_identity(folder) == Some(expected) && folder_still_in_place(folder) {
+        Ok(())
+    } else {
+        Err(CHANGED_WHILE_OPENING.to_owned())
+    }
+}
+
+fn identify_before_writing(folder: &SettingsFolder) -> Result<(OwnedFd, Identity), String> {
     let unreadable = || "The settings database could not be read. It was left unchanged.".to_owned();
-    let mut file = File::open(path).map_err(|_| unreadable())?;
-    let mut header = Vec::with_capacity(HEADER_LENGTH);
-    file.by_ref()
-        .take(HEADER_LENGTH as u64)
-        .read_to_end(&mut header)
-        .map_err(|_| unreadable())?;
+    let descriptor = rustix::fs::openat(
+        &folder.descriptor,
+        DATABASE_NAME,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )
+    .map_err(|errno| {
+        if errno == Errno::LOOP {
+            "The settings database is a symbolic link. Custos will not follow it.".to_owned()
+        } else {
+            unreadable()
+        }
+    })?;
+    let stat = rustix::fs::fstat(&descriptor).map_err(|_| unreadable())?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Err("The settings database is not a regular file. It was left unchanged.".to_owned());
+    }
+    let identity = Identity::of(&stat);
+    let mut header = vec![0u8; HEADER_LENGTH];
+    let mut filled = 0;
+    while filled < HEADER_LENGTH {
+        let read =
+            rustix::io::pread(&descriptor, &mut header[filled..], filled as u64).map_err(|_| unreadable())?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    header.truncate(filled);
     if header.is_empty() {
-        return Ok(());
+        return Ok((descriptor, identity));
     }
     if header.len() < HEADER_LENGTH || !header.starts_with(SQLITE_HEADER_MAGIC) {
         return Err(unreadable());
@@ -250,7 +362,7 @@ fn identify_before_writing(path: &Path) -> Result<(), String> {
                 "Settings were written with schema {user_version}, which this version does not understand. They were left unchanged."
             ));
         }
-        return Ok(());
+        return Ok((descriptor, identity));
     }
     if application_id != 0 {
         return Err("The settings database was not written by Custos. It was left unchanged.".to_owned());
@@ -259,7 +371,9 @@ fn identify_before_writing(path: &Path) -> Result<(), String> {
         | OpenFlags::SQLITE_OPEN_NOFOLLOW
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_EXRESCODE;
-    let probe = Connection::open_with_flags(path, flags).map_err(|_| unreadable())?;
+    let probe =
+        Connection::open_with_flags(folder.path.join(DATABASE_NAME), flags).map_err(|_| unreadable())?;
+    verify_unchanged(folder, identity)?;
     let tables: i64 = probe
         .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
         .map_err(|_| unreadable())?;
@@ -268,7 +382,7 @@ fn identify_before_writing(path: &Path) -> Result<(), String> {
         .map_err(|_| unreadable())?;
     drop(probe);
     if tables == 0 && probed_version == 0 {
-        Ok(())
+        Ok((descriptor, identity))
     } else {
         Err("The settings database was not written by Custos. It was left unchanged.".to_owned())
     }
@@ -411,7 +525,15 @@ fn import_notice(import: &LegacyImport) -> Option<(String, &'static str)> {
 
 impl Store {
     pub fn open(directory: &Path, now_ms: i64) -> OpenOutcome {
-        match Self::open_checked(directory, now_ms) {
+        Self::open_observed(directory, now_ms, &mut |_, _| {})
+    }
+
+    fn open_observed(
+        directory: &Path,
+        now_ms: i64,
+        observe: &mut dyn FnMut(OpenStage, &Path),
+    ) -> OpenOutcome {
+        match Self::open_checked(directory, now_ms, observe) {
             Ok((store, state, notice)) => OpenOutcome::Ready {
                 store: Box::new(store),
                 state,
@@ -428,19 +550,23 @@ impl Store {
     fn open_checked(
         directory: &Path,
         now_ms: i64,
+        observe: &mut dyn FnMut(OpenStage, &Path),
     ) -> Result<(Store, PersistedState, Option<String>), String> {
         refuse_production_settings_when_isolated(directory)?;
-        let directory = prepare_directory(directory)?;
-        let database_path = directory.join(DATABASE_NAME);
-        prepare_database_file(&database_path)?;
+        let folder = open_settings_folder(directory)?;
+        let database_path = folder.path.join(DATABASE_NAME);
+        prepare_database_file(&folder)?;
+        observe(OpenStage::DatabasePrepared, &folder.path);
         let unreadable = || "The settings database could not be read. It was left unchanged.".to_owned();
-        identify_before_writing(&database_path)?;
+        let (database_descriptor, identity) = identify_before_writing(&folder)?;
+        observe(OpenStage::DatabaseIdentified, &folder.path);
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_NOFOLLOW
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_EXRESCODE;
         let mut connection = Connection::open_with_flags(&database_path, flags)
             .map_err(|_| "The settings database could not be opened. It was left unchanged.".to_owned())?;
+        verify_unchanged(&folder, identity)?;
         configure(&connection).map_err(|_| unreadable())?;
         let application_id: i64 = connection
             .pragma_query_value(None, "application_id", |row| row.get(0))
@@ -453,7 +579,7 @@ impl Store {
             .map_err(|_| unreadable())?;
         let mut notice = None;
         if application_id == 0 && user_version == 0 && tables == 0 {
-            let import = match read_legacy(&directory.join(LEGACY_STATE_NAME)) {
+            let import = match read_legacy(&folder) {
                 Ok(None) => (LegacyImport::Absent, PersistedState::default()),
                 Ok(Some(bytes)) => match parse_legacy(&bytes) {
                     Ok(legacy) => (
@@ -514,10 +640,11 @@ impl Store {
             return Err("The settings database is incomplete. It was left unchanged.".to_owned());
         }
         let state = load_state(&connection).map_err(|_| unreadable())?;
-        fs::set_permissions(&database_path, fs::Permissions::from_mode(0o600)).map_err(|error| {
+        verify_unchanged(&folder, identity)?;
+        rustix::fs::fchmod(&database_descriptor, Mode::from_raw_mode(0o600)).map_err(|errno| {
             format!(
                 "Custos could not restrict its settings database (system code {}).",
-                system_code(&error)
+                errno.raw_os_error()
             )
         })?;
         Ok((
@@ -547,7 +674,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
 
@@ -786,6 +913,122 @@ mod tests {
         let reason = refused(&production_shaped);
         assert!(reason.contains("Test isolation is on"), "{reason}");
         assert!(!production_shaped.exists());
+    }
+
+    fn refused_with(directory: &Path, stage: OpenStage, act: &mut dyn FnMut(&Path)) -> String {
+        let mut observe = |current: OpenStage, folder: &Path| {
+            if current == stage {
+                act(folder);
+            }
+        };
+        match Store::open_observed(directory, 0, &mut observe) {
+            OpenOutcome::Ready { .. } => panic!("expected a refusal"),
+            OpenOutcome::Unavailable { reason } => reason,
+        }
+    }
+
+    fn second_custos_database(temp: &Path) -> PathBuf {
+        let other = temp.join("other-store");
+        let (mut store, mut state, _) = ready(&other);
+        let id = state.allocate_id();
+        state.grants.push(Grant {
+            id,
+            path: "/planted".to_owned(),
+            created_at_ms: 2,
+        });
+        store.save(&state).expect("save");
+        drop(store);
+        other.join(DATABASE_NAME)
+    }
+
+    #[test]
+    fn symlink_planted_before_the_header_read_is_refused() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        drop(ready(&directory));
+        let planted = second_custos_database(temp.path());
+        let planted_before = fs::read(&planted).expect("read");
+        let validated_before = fs::read(directory.join(DATABASE_NAME)).expect("read");
+        let reason = refused_with(&directory, OpenStage::DatabasePrepared, &mut |folder| {
+            fs::rename(folder.join(DATABASE_NAME), folder.join("moved.sqlite3")).expect("rename");
+            symlink(&planted, folder.join(DATABASE_NAME)).expect("symlink");
+        });
+        assert!(reason.contains("symbolic link"), "{reason}");
+        assert_eq!(fs::read(&planted).expect("read"), planted_before);
+        assert_eq!(
+            fs::read(directory.join("moved.sqlite3")).expect("read"),
+            validated_before
+        );
+    }
+
+    #[test]
+    fn database_replaced_after_validation_is_refused() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        drop(ready(&directory));
+        let planted = second_custos_database(temp.path());
+        let planted_bytes = fs::read(&planted).expect("read");
+        let validated_before = fs::read(directory.join(DATABASE_NAME)).expect("read");
+        let reason = refused_with(&directory, OpenStage::DatabaseIdentified, &mut |folder| {
+            fs::rename(folder.join(DATABASE_NAME), folder.join("validated.sqlite3")).expect("rename");
+            fs::write(folder.join(DATABASE_NAME), &planted_bytes).expect("plant");
+        });
+        assert_eq!(reason, CHANGED_WHILE_OPENING);
+        assert_eq!(
+            fs::read(directory.join("validated.sqlite3")).expect("read"),
+            validated_before
+        );
+        assert_eq!(
+            fs::read(directory.join(DATABASE_NAME)).expect("read"),
+            planted_bytes
+        );
+    }
+
+    #[test]
+    fn settings_folder_replaced_after_validation_is_refused() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        drop(ready(&directory));
+        let planted = second_custos_database(temp.path());
+        let planted_bytes = fs::read(&planted).expect("read");
+        let validated_before = fs::read(directory.join(DATABASE_NAME)).expect("read");
+        let moved = temp.path().join("Custos-moved");
+        let reason = refused_with(&directory, OpenStage::DatabaseIdentified, &mut |folder| {
+            fs::rename(folder, &moved).expect("move folder");
+            fs::create_dir(folder).expect("new folder");
+            fs::write(folder.join(DATABASE_NAME), &planted_bytes).expect("plant");
+        });
+        assert_eq!(reason, CHANGED_WHILE_OPENING);
+        assert_eq!(
+            fs::read(moved.join(DATABASE_NAME)).expect("read"),
+            validated_before
+        );
+        assert_eq!(
+            fs::read(directory.join(DATABASE_NAME)).expect("read"),
+            planted_bytes
+        );
+    }
+
+    #[test]
+    fn legacy_file_replaced_by_a_symlink_is_not_followed() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        fs::create_dir(&directory).expect("mkdir");
+        let outside = temp.path().join("outside.json");
+        let legacy = r#"{"activity":[],"exclusions":[],"grants":[{"createdAt":"2026-12-01T00:52:00Z","id":"G","path":"/outside"}],"schemaVersion":1}"#;
+        fs::write(&outside, legacy).expect("write");
+        let mut observe = |stage: OpenStage, folder: &Path| {
+            if stage == OpenStage::DatabasePrepared {
+                symlink(&outside, folder.join(LEGACY_STATE_NAME)).expect("symlink");
+            }
+        };
+        let OpenOutcome::Ready { state, notice, .. } = Store::open_observed(&directory, 0, &mut observe)
+        else {
+            panic!("expected the store to open");
+        };
+        assert!(state.grants.is_empty());
+        assert!(notice.expect("notice").contains("symbolic link"));
+        assert_eq!(fs::read_to_string(&outside).expect("read"), legacy);
     }
 
     #[test]

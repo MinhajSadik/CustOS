@@ -309,6 +309,7 @@ version = "0.2.0"
 dependencies = [
  "custos-core",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
