@@ -225,6 +225,64 @@ fn full_flow_through_the_c_abi() {
                 .all(|finding| finding["action"]["kind"] == "unavailable")
         );
 
+        assert_eq!(plan["preview"]["validity"], "current");
+        assert_eq!(plan["preview"]["coverage"], "complete");
+        assert_eq!(plan["preview"]["executionEligible"], false);
+        let snapshot_id = plan["preview"]["snapshotId"].as_u64().expect("snapshot id");
+
+        let credential = c("credentialFile");
+        assert_eq!(
+            custos_session_add_class_exclusion(session, grant, false, credential.as_ptr(), &raw mut json),
+            CustosStatus::Ok
+        );
+        let view = take(json);
+        assert_eq!(view["classExclusions"][0]["grantId"], grant);
+        assert_eq!(view["classExclusions"][0]["kind"], "credentialFile");
+        let class_exclusion = view["classExclusions"][0]["id"]
+            .as_i64()
+            .expect("class exclusion");
+        let package = c("packageOrBuildDirectory");
+        assert_eq!(
+            custos_session_add_class_exclusion(session, 0, true, package.as_ptr(), &raw mut json),
+            CustosStatus::Ok
+        );
+        assert!(take(json)["classExclusions"][1]["grantId"].is_null());
+        assert_eq!(
+            custos_session_plan(session, grant, &raw mut json),
+            CustosStatus::Ok
+        );
+        let plan = take(json);
+        assert_eq!(plan["preview"]["snapshotId"], snapshot_id);
+        assert!(plan["excludedByClass"].as_u64().expect("by class") >= 1);
+        assert!(
+            plan["findings"]
+                .as_array()
+                .expect("findings")
+                .iter()
+                .all(|finding| finding["kind"] != "credentialFile")
+        );
+        let unknown = c("kindFromANewerVersion");
+        assert_eq!(
+            custos_session_add_class_exclusion(session, grant, false, unknown.as_ptr(), &raw mut json),
+            CustosStatus::InvalidArgument
+        );
+        assert_eq!(take(json)["status"], "invalidArgument");
+        assert_eq!(
+            custos_session_add_class_exclusion(session, grant, false, ptr::null(), &raw mut json),
+            CustosStatus::InvalidArgument
+        );
+        take(json);
+        assert_eq!(
+            custos_session_remove_class_exclusion(session, class_exclusion, &raw mut json),
+            CustosStatus::Ok
+        );
+        assert_eq!(take(json)["classExclusions"].as_array().expect("left").len(), 1);
+        assert_eq!(
+            custos_session_remove_class_exclusion(session, class_exclusion, &raw mut json),
+            CustosStatus::NotFound
+        );
+        take(json);
+
         assert_eq!(
             custos_session_remove_exclusion(session, exclusion, &raw mut json),
             CustosStatus::Ok

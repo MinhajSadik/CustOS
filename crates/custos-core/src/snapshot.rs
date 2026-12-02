@@ -1,9 +1,9 @@
 use serde::Serialize;
 
-use crate::coverage::{CoverageGap, CoverageNote, HostFacts, VolumeReading};
+use crate::coverage::{CoverageGap, CoverageNote, HostFacts, ProcessObservation, VolumeReading};
 use crate::finding::Finding;
 use crate::inventory::AgentReport;
-use crate::model::StorageTotals;
+use crate::model::{RootState, StorageTotals};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +20,8 @@ pub struct ScanSnapshot {
     pub rule_version: String,
     pub volume: VolumeReading,
     pub host: HostFacts,
+    pub root_state: Option<RootState>,
+    pub processes: ProcessObservation,
 }
 
 impl ScanSnapshot {

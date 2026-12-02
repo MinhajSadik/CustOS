@@ -3,12 +3,13 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use custos_core::{
-    CleanupPlan, HostFacts, MAXIMUM_CATALOG_ENTRIES, MAXIMUM_DIRECTORY_WORKERS, MUTATION_ENABLED,
-    PLAN_STATEMENT, PRODUCT_VERSION, RULE_VERSION, ScanBudget, ScanSnapshot,
+    CleanupPlan, FindingKind, HostFacts, MAXIMUM_CATALOG_ENTRIES, MAXIMUM_DIRECTORY_WORKERS,
+    MUTATION_ENABLED, PLAN_STATEMENT, PRODUCT_VERSION, PlanExclusions, PreviewStatus, RULE_VERSION,
+    Revalidation, ScanBudget, ScanSnapshot,
 };
 use custos_scan::{CancelToken, ScanPlatform, scan};
 use custos_store::{
-    ActivityEvent, Exclusion, Grant, OpenOutcome, PersistedState, STORE_SCHEMA_VERSION, Store,
+    ActivityEvent, ClassExclusion, Exclusion, Grant, OpenOutcome, PersistedState, STORE_SCHEMA_VERSION, Store,
 };
 use serde::Serialize;
 
@@ -22,6 +23,8 @@ pub enum SessionError {
     UnknownGrant,
     #[error("That exclusion does not exist.")]
     UnknownExclusion,
+    #[error("Custos does not recognise that finding class.")]
+    UnknownClass,
     #[error("Custos stopped using its settings after an internal error. Quit and reopen the app.")]
     Poisoned,
 }
@@ -57,12 +60,14 @@ impl BuildInfo {
 pub struct SessionView {
     pub grants: Vec<Grant>,
     pub exclusions: Vec<Exclusion>,
+    pub class_exclusions: Vec<ClassExclusion>,
     pub activity: Vec<ActivityEvent>,
     pub can_persist: bool,
     pub blocking_error: Option<String>,
     pub notice: Option<String>,
     pub scanning_grant_id: Option<i64>,
     pub scanned_grant_ids: Vec<i64>,
+    pub preview_revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -88,14 +93,22 @@ struct ActiveScan {
 }
 
 #[derive(Debug)]
+struct KeptSnapshot {
+    id: u64,
+    snapshot: ScanSnapshot,
+}
+
+#[derive(Debug)]
 struct Inner {
     store: Option<Store>,
     state: PersistedState,
     blocking_error: Option<String>,
     notice: Option<String>,
-    snapshots: HashMap<i64, ScanSnapshot>,
+    snapshots: HashMap<i64, KeptSnapshot>,
     generations: HashMap<i64, u64>,
     active: Option<ActiveScan>,
+    next_snapshot_id: u64,
+    preview_revision: u64,
 }
 
 impl Inner {
@@ -111,6 +124,29 @@ impl Inner {
 
     fn grant(&self, id: i64) -> Option<&Grant> {
         self.state.grants.iter().find(|grant| grant.id == id)
+    }
+
+    fn invalidate_previews(&mut self) {
+        self.preview_revision = self.preview_revision.wrapping_add(1);
+    }
+
+    fn plan_exclusions(&self, grant_id: i64) -> PlanExclusions<'_> {
+        PlanExclusions {
+            paths: self
+                .state
+                .exclusions
+                .iter()
+                .filter(|exclusion| exclusion.grant_id == grant_id)
+                .map(|exclusion| exclusion.relative_path.as_str())
+                .collect(),
+            kinds: self
+                .state
+                .class_exclusions
+                .iter()
+                .filter(|exclusion| exclusion.grant_id.is_none_or(|scope| scope == grant_id))
+                .filter_map(|exclusion| FindingKind::from_identifier(&exclusion.kind))
+                .collect(),
+        }
     }
 
     fn bump(&mut self, grant_id: i64) -> u64 {
@@ -172,6 +208,8 @@ impl<P: ScanPlatform> Session<P> {
                 snapshots: HashMap::new(),
                 generations: HashMap::new(),
                 active: None,
+                next_snapshot_id: 1,
+                preview_revision: 1,
             }),
         }
     }
@@ -191,12 +229,14 @@ impl<P: ScanPlatform> Session<P> {
         SessionView {
             grants: inner.state.grants.clone(),
             exclusions: inner.state.exclusions.clone(),
+            class_exclusions: inner.state.class_exclusions.clone(),
             activity: inner.state.activity.iter().rev().cloned().collect(),
             can_persist: inner.store.is_some(),
             blocking_error: inner.blocking_error.clone(),
             notice: inner.notice.clone(),
             scanning_grant_id: inner.active.as_ref().map(|active| active.grant_id),
             scanned_grant_ids: scanned,
+            preview_revision: inner.preview_revision,
         }
     }
 
@@ -228,6 +268,7 @@ impl<P: ScanPlatform> Session<P> {
             &cleaned,
             "Granted a folder for metadata scanning.",
         );
+        inner.invalidate_previews();
         inner.persist();
         Ok((id, Self::view_of(&inner)))
     }
@@ -251,6 +292,11 @@ impl<P: ScanPlatform> Session<P> {
             .state
             .exclusions
             .retain(|exclusion| exclusion.grant_id != id);
+        inner
+            .state
+            .class_exclusions
+            .retain(|exclusion| exclusion.grant_id != Some(id));
+        inner.invalidate_previews();
         inner.state.record_activity(
             now,
             "grantRevoked",
@@ -283,6 +329,7 @@ impl<P: ScanPlatform> Session<P> {
                 grant_id,
                 relative_path: stored.to_owned(),
             });
+            inner.invalidate_previews();
             inner.persist();
         }
         Ok(Self::view_of(&inner))
@@ -295,6 +342,52 @@ impl<P: ScanPlatform> Session<P> {
         if inner.state.exclusions.len() == before {
             return Err(SessionError::UnknownExclusion);
         }
+        inner.invalidate_previews();
+        inner.persist();
+        Ok(Self::view_of(&inner))
+    }
+
+    pub fn add_class_exclusion(
+        &self,
+        grant_id: Option<i64>,
+        kind: &str,
+    ) -> Result<SessionView, SessionError> {
+        let kind = FindingKind::from_identifier(kind).ok_or(SessionError::UnknownClass)?;
+        let mut inner = self.lock()?;
+        if let Some(grant_id) = grant_id
+            && inner.grant(grant_id).is_none()
+        {
+            return Err(SessionError::UnknownGrant);
+        }
+        let exists = inner
+            .state
+            .class_exclusions
+            .iter()
+            .any(|exclusion| exclusion.grant_id == grant_id && exclusion.kind == kind.as_str());
+        if !exists {
+            let id = inner.state.allocate_id();
+            inner.state.class_exclusions.push(ClassExclusion {
+                id,
+                grant_id,
+                kind: kind.as_str().to_owned(),
+            });
+            inner.invalidate_previews();
+            inner.persist();
+        }
+        Ok(Self::view_of(&inner))
+    }
+
+    pub fn remove_class_exclusion(&self, id: i64) -> Result<SessionView, SessionError> {
+        let mut inner = self.lock()?;
+        let before = inner.state.class_exclusions.len();
+        inner
+            .state
+            .class_exclusions
+            .retain(|exclusion| exclusion.id != id);
+        if inner.state.class_exclusions.len() == before {
+            return Err(SessionError::UnknownExclusion);
+        }
+        inner.invalidate_previews();
         inner.persist();
         Ok(Self::view_of(&inner))
     }
@@ -307,27 +400,41 @@ impl<P: ScanPlatform> Session<P> {
     }
 
     pub fn snapshot(&self, grant_id: i64) -> Result<Option<ScanSnapshot>, SessionError> {
-        Ok(self.lock()?.snapshots.get(&grant_id).cloned())
+        Ok(self
+            .lock()?
+            .snapshots
+            .get(&grant_id)
+            .map(|kept| kept.snapshot.clone()))
     }
 
     pub fn plan(&self, grant_id: i64) -> Result<CleanupPlan, SessionError> {
+        let path = self
+            .lock()?
+            .grant(grant_id)
+            .map(|grant| grant.path.clone())
+            .ok_or(SessionError::UnknownGrant)?;
+        let current = Revalidation {
+            root_state: self.platform.root_state(&path),
+            processes: self.platform.processes(),
+        };
+        let checked_at_ms = self.platform.now_ms();
         let inner = self.lock()?;
         if inner.grant(grant_id).is_none() {
             return Err(SessionError::UnknownGrant);
         }
-        let excluded: Vec<&str> = inner
-            .state
-            .exclusions
-            .iter()
-            .filter(|exclusion| exclusion.grant_id == grant_id)
-            .map(|exclusion| exclusion.relative_path.as_str())
-            .collect();
-        let findings = inner
-            .snapshots
-            .get(&grant_id)
-            .map(|snapshot| snapshot.findings.as_slice())
-            .unwrap_or(&[]);
-        Ok(CleanupPlan::make(findings, &excluded))
+        let kept = inner.snapshots.get(&grant_id);
+        let preview = PreviewStatus::evaluate(
+            kept.map(|kept| (&kept.snapshot, kept.id)),
+            inner.preview_revision,
+            current,
+            checked_at_ms,
+        );
+        let findings = kept.map(|kept| kept.snapshot.findings.as_slice()).unwrap_or(&[]);
+        Ok(CleanupPlan::make(
+            findings,
+            &inner.plan_exclusions(grant_id),
+            preview,
+        ))
     }
 
     pub fn begin_scan(&self, grant_id: i64) -> Result<ScanTicket, SessionError> {
@@ -415,7 +522,16 @@ impl<P: ScanPlatform> Session<P> {
             inner
                 .state
                 .record_activity(now, kind, &snapshot.root_path, &summary);
-            inner.snapshots.insert(grant_id, snapshot.clone());
+            let id = inner.next_snapshot_id;
+            inner.next_snapshot_id = id.wrapping_add(1);
+            inner.snapshots.insert(
+                grant_id,
+                KeptSnapshot {
+                    id,
+                    snapshot: snapshot.clone(),
+                },
+            );
+            inner.invalidate_previews();
             inner.persist();
         }
         Ok(ScanOutcome {

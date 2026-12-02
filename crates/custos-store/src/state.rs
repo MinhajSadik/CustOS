@@ -19,6 +19,14 @@ pub struct Exclusion {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ClassExclusion {
+    pub id: i64,
+    pub grant_id: Option<i64>,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActivityEvent {
     pub id: i64,
     pub at_ms: i64,
@@ -31,6 +39,7 @@ pub struct ActivityEvent {
 pub struct PersistedState {
     pub grants: Vec<Grant>,
     pub exclusions: Vec<Exclusion>,
+    pub class_exclusions: Vec<ClassExclusion>,
     pub activity: Vec<ActivityEvent>,
     pub(crate) next_id: i64,
 }
@@ -40,6 +49,7 @@ impl Default for PersistedState {
         Self {
             grants: Vec::new(),
             exclusions: Vec::new(),
+            class_exclusions: Vec::new(),
             activity: Vec::new(),
             next_id: 1,
         }

@@ -2,10 +2,11 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use custos_core::{
-    CleanupPlan, CoverageGap, DEFAULT_SCAN_DEPTH, MAXIMUM_CATALOG_ENTRIES, MAXIMUM_DIRECTORY_WORKERS,
-    ScanBudget, ScanSnapshot,
+    CleanupPlan, CoverageGap, DEFAULT_SCAN_DEPTH, FindingKind, MAXIMUM_CATALOG_ENTRIES,
+    MAXIMUM_DIRECTORY_WORKERS, PlanExclusions, PreviewStatus, PreviewValidity, Revalidation, ScanBudget,
+    ScanSnapshot, SnapshotCoverage,
 };
-use custos_scan::{CancelToken, scan};
+use custos_scan::{CancelToken, ScanPlatform, scan};
 use custos_session::BuildInfo;
 use serde_json::json;
 
@@ -38,7 +39,27 @@ enum Command {
         workers: usize,
         #[arg(long = "exclude", value_name = "RELATIVE_PATH")]
         exclude: Vec<String>,
+        #[arg(long = "exclude-class", value_name = "FINDING_KIND", value_parser = parse_kind)]
+        exclude_class: Vec<FindingKind>,
     },
+}
+
+fn parse_kind(identifier: &str) -> Result<FindingKind, String> {
+    FindingKind::from_identifier(identifier).ok_or_else(|| {
+        let known: Vec<&str> = FindingKind::ALL.iter().map(|kind| kind.as_str()).collect();
+        format!("unknown finding class; expected one of: {}", known.join(", "))
+    })
+}
+
+fn freshness(preview: &PreviewStatus) -> &'static str {
+    match (preview.validity, preview.coverage) {
+        (PreviewValidity::NoScan, _) | (_, SnapshotCoverage::None) => "no scan",
+        (PreviewValidity::Outdated, _) => "outdated; scan again before relying on it",
+        (PreviewValidity::Current, SnapshotCoverage::Partial) => {
+            "partial; matches this scan, which did not cover everything"
+        }
+        (PreviewValidity::Current, SnapshotCoverage::Complete) => "matches this scan",
+    }
 }
 
 fn bytes(value: i64) -> String {
@@ -88,6 +109,14 @@ fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
     }
     println!("Potentially reclaimable: none qualified");
     println!();
+    println!("Preview: {}", freshness(&plan.preview));
+    for reason in &plan.preview.reasons {
+        println!("  {}: {}", reason.code, reason.detail);
+    }
+    println!(
+        "  {}: {}",
+        plan.preview.execution_reason.code, plan.preview.execution_reason.detail
+    );
     println!("{}", plan.statement);
     for finding in &plan.findings {
         println!(
@@ -99,7 +128,10 @@ fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
         );
     }
     if plan.excluded_count > 0 {
-        println!("  {} excluded from this preview", plan.excluded_count);
+        println!(
+            "  {} excluded from this preview ({} by path, {} by class)",
+            plan.excluded_count, plan.excluded_by_path, plan.excluded_by_class
+        );
     }
     for agent in &snapshot.agents {
         println!();
@@ -140,16 +172,21 @@ fn main() -> ExitCode {
             max_depth,
             workers,
             exclude,
+            exclude_class,
         } => {
             let budget = ScanBudget::new(max_entries, max_depth, workers);
-            let snapshot = scan(
-                &custos_platform::native(),
-                &path,
-                budget,
-                &CancelToken::new(),
-                &mut |_| {},
-            );
-            let plan = CleanupPlan::make(&snapshot.findings, &exclude);
+            let platform = custos_platform::native();
+            let snapshot = scan(&platform, &path, budget, &CancelToken::new(), &mut |_| {});
+            let current = Revalidation {
+                root_state: platform.root_state(&path),
+                processes: platform.processes(),
+            };
+            let preview = PreviewStatus::evaluate(Some((&snapshot, 1)), 1, current, platform.now_ms());
+            let exclusions = PlanExclusions {
+                paths: exclude.iter().map(String::as_str).collect(),
+                kinds: exclude_class,
+            };
+            let plan = CleanupPlan::make(&snapshot.findings, &exclusions, preview);
             if json {
                 println!("{}", json!({ "snapshot": snapshot, "plan": plan }));
             } else {
@@ -195,5 +232,21 @@ mod tests {
         assert!(!root_was_not_scanned(&CoverageGap::AccessDenied {
             path: "locked".to_owned()
         }));
+    }
+
+    #[test]
+    fn class_names_are_parsed_by_stable_identifier_only() {
+        assert_eq!(parse_kind("credentialFile"), Ok(FindingKind::CredentialFile));
+        assert!(parse_kind("CredentialFile").is_err());
+        assert!(parse_kind("Credential files").is_err());
+        let message = parse_kind("futureKind").expect_err("unknown");
+        assert!(message.contains("packageOrBuildDirectory"));
+        let cli = Cli::try_parse_from(["custos", "scan", "/tmp", "--exclude-class", "databaseFile"])
+            .expect("parse");
+        let Command::Scan { exclude_class, .. } = cli.command else {
+            panic!("expected scan");
+        };
+        assert_eq!(exclude_class, vec![FindingKind::DatabaseFile]);
+        assert!(Cli::try_parse_from(["custos", "scan", "/tmp", "--exclude-class", "nope"]).is_err());
     }
 }

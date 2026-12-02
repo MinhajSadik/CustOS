@@ -53,7 +53,7 @@ impl Failure {
 impl From<SessionError> for Failure {
     fn from(error: SessionError) -> Self {
         let status = match error {
-            SessionError::InvalidPath => CustosStatus::InvalidArgument,
+            SessionError::InvalidPath | SessionError::UnknownClass => CustosStatus::InvalidArgument,
             SessionError::UnknownGrant | SessionError::UnknownExclusion => CustosStatus::NotFound,
             SessionError::Poisoned => CustosStatus::Internal,
         };
@@ -301,6 +301,36 @@ pub unsafe extern "C" fn custos_session_remove_exclusion(
     unsafe {
         respond(out_json, || {
             encode(&session_ref(session)?.remove_exclusion(exclusion_id)?)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn custos_session_add_class_exclusion(
+    session: *const CustosSession,
+    grant_id: i64,
+    all_folders: bool,
+    kind: *const c_char,
+    out_json: *mut *mut c_char,
+) -> CustosStatus {
+    unsafe {
+        respond(out_json, || {
+            let session = session_ref(session)?;
+            let scope = if all_folders { None } else { Some(grant_id) };
+            encode(&session.add_class_exclusion(scope, read_str(kind, "finding class")?)?)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn custos_session_remove_class_exclusion(
+    session: *const CustosSession,
+    exclusion_id: i64,
+    out_json: *mut *mut c_char,
+) -> CustosStatus {
+    unsafe {
+        respond(out_json, || {
+            encode(&session_ref(session)?.remove_class_exclusion(exclusion_id)?)
         })
     }
 }

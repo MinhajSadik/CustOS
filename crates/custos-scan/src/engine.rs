@@ -6,8 +6,8 @@ use std::thread;
 
 use custos_core::{
     AgentReducer, Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, FileIdentity,
-    FindingReducer, HostFacts, PROGRESS_INTERVAL, ProcessObservation, RULE_VERSION, ScanBudget, ScanSnapshot,
-    TotalsAccumulator, VolumeReading, apply_activity,
+    FindingReducer, HostFacts, PROGRESS_INTERVAL, ProcessObservation, RULE_VERSION, RootState, ScanBudget,
+    ScanSnapshot, TotalsAccumulator, VolumeReading, apply_activity,
 };
 
 use crate::cancel::CancelToken;
@@ -22,6 +22,7 @@ pub struct PreparedRoot<R> {
     pub job: DirectoryJob,
     pub entry: CatalogEntry,
     pub notes: Vec<CoverageNote>,
+    pub state: RootState,
 }
 
 #[derive(Debug, Default)]
@@ -50,6 +51,9 @@ pub trait ScanPlatform: Sync {
     fn processes(&self) -> ProcessObservation;
     fn host(&self) -> HostFacts;
     fn now_ms(&self) -> i64;
+    fn root_state(&self, path: &str) -> Option<RootState> {
+        self.prepare_root(path).ok().map(|prepared| prepared.state)
+    }
     fn halted(&self) {}
     fn capabilities(&self) -> Vec<Capability> {
         vec![Capability::cleanup_actions()]
@@ -184,6 +188,8 @@ pub fn scan<P: ScanPlatform>(
                 rule_version: RULE_VERSION.to_owned(),
                 volume: platform.volume(root_path),
                 host,
+                root_state: None,
+                processes: ProcessObservation::default(),
             };
         }
     };
@@ -193,6 +199,7 @@ pub fn scan<P: ScanPlatform>(
         job,
         entry,
         notes,
+        state: root_state,
     } = prepared;
     let stop = AtomicBool::new(false);
     let notify_halt = || platform.halted();
@@ -311,5 +318,7 @@ pub fn scan<P: ScanPlatform>(
         rule_version: RULE_VERSION.to_owned(),
         volume: platform.volume(&resolved_path),
         host,
+        root_state: Some(root_state),
+        processes,
     }
 }

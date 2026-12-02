@@ -294,6 +294,89 @@ final class AppModelRenderTests: XCTestCase {
         return try XCTUnwrap(model.snapshots[grant])
     }
 
+    func testClassExclusionHidesOnlyThePreviewAndSurvivesRelaunch() async throws {
+        let state = try makeTemp()
+        let first = try makeTemp()
+        let second = try makeTemp()
+        for tree in [first, second] {
+            try write("x", tree.appendingPathComponent(".env"))
+            try write("x", tree.appendingPathComponent("node_modules/pkg/index.js"))
+        }
+        do {
+            let model = AppModel(stateDirectory: state)
+            model.addGrant(path: first.path)
+            let firstID = try XCTUnwrap(model.selectedGrantID)
+            model.addGrant(path: second.path)
+            let secondID = try XCTUnwrap(model.selectedGrantID)
+            _ = try await scan(model, grant: firstID)
+            _ = try await scan(model, grant: secondID)
+            model.selectedGrantID = firstID
+            model.excludeClass(.credentialFile, grantID: firstID, allFolders: false)
+            let firstPlan = try XCTUnwrap(model.plans[firstID])
+            XCTAssertFalse(firstPlan.findings.contains { $0.kind == .credentialFile })
+            XCTAssertEqual(firstPlan.excludedByClass, 1)
+            XCTAssertTrue(model.snapshots[firstID]?.findings.contains { $0.kind == .credentialFile && $0.state == .retained } ?? false)
+            XCTAssertTrue(model.plans[secondID]?.findings.contains { $0.kind == .credentialFile } ?? false)
+            model.excludeClass(.packageOrBuildDirectory, grantID: firstID, allFolders: true)
+            XCTAssertEqual(model.plans[secondID]?.preview.previewRevision, model.view.previewRevision)
+            XCTAssertFalse(model.plans[secondID]?.findings.contains { $0.kind == .packageOrBuildDirectory } ?? true)
+            XCTAssertEqual(model.classExclusions.map(model.scopeTitle), [first.path, "All folders"])
+            XCTAssertEqual(model.classExclusions.map(model.classTitle), ["Credential files", "Package and build folders"])
+            for section in [AppSection.cleanup, .settings] {
+                let bitmap = try render(model, section: section)
+                XCTAssertGreaterThan(bitmap.pixelsWide, 0)
+            }
+            let scoped = try XCTUnwrap(model.classExclusions.first { $0.grantId == firstID })
+            model.removeClassExclusion(scoped)
+            XCTAssertTrue(model.plans[firstID]?.findings.contains { $0.kind == .credentialFile } ?? false)
+            XCTAssertEqual(model.classExclusions.count, 1)
+        }
+        let relaunched = AppModel(stateDirectory: state)
+        XCTAssertEqual(relaunched.classExclusions.map(\.kind), ["packageOrBuildDirectory"])
+        XCTAssertNil(relaunched.classExclusions.first?.grantId)
+    }
+
+    func testPreviewFreshnessFollowsTheFolderAndExclusionsWithoutRescanning() async throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        let tree = try makeTemp()
+        try write("x", tree.appendingPathComponent(".env"))
+        try write("x", tree.appendingPathComponent(".git/HEAD"))
+        model.addGrant(path: tree.path)
+        let grantID = try XCTUnwrap(model.selectedGrantID)
+        XCTAssertEqual(model.plan(for: grantID)?.preview.validity, .noScan)
+        _ = try await scan(model, grant: grantID)
+        let scanned = try XCTUnwrap(model.plans[grantID])
+        XCTAssertEqual(scanned.preview.validity, .current)
+        XCTAssertEqual(scanned.preview.coverage, .complete)
+        XCTAssertNotNil(scanned.preview.notWatched)
+        XCTAssertFalse(scanned.preview.executionEligible)
+        let scansBefore = model.activity.filter { $0.kind == "scanFinished" }.count
+        model.excludeClass(.credentialFile, grantID: grantID, allFolders: false)
+        let recalculated = try XCTUnwrap(model.plans[grantID])
+        XCTAssertEqual(recalculated.preview.snapshotId, scanned.preview.snapshotId)
+        XCTAssertEqual(recalculated.preview.previewRevision, model.view.previewRevision)
+        XCTAssertEqual(model.activity.filter { $0.kind == "scanFinished" }.count, scansBefore)
+
+        let original = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: tree.path)[.posixPermissions] as? Int)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: tree.path)
+        model.recheckPreview(grantID)
+        try FileManager.default.setAttributes([.posixPermissions: original], ofItemAtPath: tree.path)
+        let locked = try XCTUnwrap(model.plans[grantID])
+        XCTAssertEqual(locked.preview.validity, .outdated)
+        XCTAssertTrue(locked.preview.problems.contains { $0.code == "freshness.root-permissions-changed" })
+        let revision = model.view.previewRevision
+        let bitmap = try render(model, section: .cleanup)
+        XCTAssertGreaterThan(bitmap.pixelsWide, 0)
+        XCTAssertEqual(model.plans[grantID]?.preview.validity, .current)
+        _ = try render(model, section: .settings)
+        _ = try render(model, section: .agents)
+        XCTAssertEqual(model.view.previewRevision, revision)
+
+        model.revoke(id: grantID)
+        XCTAssertNil(model.plans[grantID])
+        XCTAssertGreaterThan(model.view.previewRevision, revision)
+    }
+
     func testRevokingDuringALiveScanAndTwoDeniedRootsKeepCoverageHonest() async throws {
         let state = try makeTemp()
         let live = try largeTree()

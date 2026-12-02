@@ -110,6 +110,16 @@ public final class CustosEngine: @unchecked Sendable {
         try request(SessionView.self) { custos_session_remove_exclusion(handle, id, $0) }
     }
 
+    public func addClassExclusion(grantID: Int64, allFolders: Bool, kind: FindingKind) throws -> SessionView {
+        try request(SessionView.self) { out in
+            kind.rawValue.withCString { custos_session_add_class_exclusion(handle, grantID, allFolders, $0, out) }
+        }
+    }
+
+    public func removeClassExclusion(id: Int64) throws -> SessionView {
+        try request(SessionView.self) { custos_session_remove_class_exclusion(handle, id, $0) }
+    }
+
     public func clearActivity() throws -> SessionView {
         try request(SessionView.self) { custos_session_clear_activity(handle, $0) }
     }

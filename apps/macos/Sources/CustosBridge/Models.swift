@@ -28,7 +28,7 @@ public enum LifecycleState: String, Codable, Hashable, Sendable {
     }
 }
 
-public enum FindingKind: String, Codable, Hashable, Sendable {
+public enum FindingKind: String, Codable, Hashable, Sendable, CaseIterable {
     case sourceControlDirectory
     case packageOrBuildDirectory
     case credentialFile
@@ -39,6 +39,21 @@ public enum FindingKind: String, Codable, Hashable, Sendable {
     case sourceControlLink
     case backup
     case syncRoot
+
+    public var classTitle: String {
+        switch self {
+        case .sourceControlDirectory: "Source control folders"
+        case .packageOrBuildDirectory: "Package and build folders"
+        case .credentialFile: "Credential files"
+        case .databaseFile: "Database files"
+        case .claudeDirectory: "Claude Code folders"
+        case .codexDirectory: "Codex folders"
+        case .claudeScratchpad: "Claude Code scratchpads"
+        case .sourceControlLink: "Source control link files"
+        case .backup: "Backups"
+        case .syncRoot: "Sync folders"
+        }
+    }
 }
 
 public struct PlannedAction: Codable, Hashable, Sendable {
@@ -66,13 +81,52 @@ public struct Finding: Codable, Hashable, Sendable, Identifiable {
     public var displayPath: String { relativePath.isEmpty ? "(granted folder)" : relativePath }
 }
 
+public enum SnapshotCoverage: String, Codable, Hashable, Sendable {
+    case none
+    case complete
+    case partial
+}
+
+public enum PreviewValidity: String, Codable, Hashable, Sendable {
+    case noScan
+    case current
+    case outdated
+}
+
+public struct PreviewStatus: Codable, Hashable, Sendable {
+    public static let notWatchedCode = "freshness.not-watched"
+
+    public var snapshotId: UInt64?
+    public var scannedAtMs: Int64?
+    public var coverage: SnapshotCoverage
+    public var validity: PreviewValidity
+    public var reasons: [Reason]
+    public var previewRevision: UInt64
+    public var checkedAtMs: Int64
+    public var executionEligible: Bool
+    public var executionReason: Reason
+
+    public var scannedAt: Date? {
+        scannedAtMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+    }
+
+    public var checkedAt: Date { Date(timeIntervalSince1970: TimeInterval(checkedAtMs) / 1000) }
+
+    public var notWatched: Reason? { reasons.first { $0.code == Self.notWatchedCode } }
+
+    public var problems: [Reason] { reasons.filter { $0.code != Self.notWatchedCode } }
+}
+
 public struct CleanupPlan: Codable, Hashable, Sendable {
     public var ruleVersion: String
     public var findings: [Finding]
     public var excludedCount: UInt64
+    public var excludedByPath: UInt64
+    public var excludedByClass: UInt64
     public var executableCount: UInt64
     public var potentiallyReclaimableBytes: Int64?
     public var statement: String
+    public var preview: PreviewStatus
 }
 
 public struct CoverageGap: Codable, Hashable, Sendable {
@@ -184,6 +238,15 @@ public struct Exclusion: Codable, Hashable, Sendable, Identifiable {
     public var relativePath: String
 }
 
+public struct ClassExclusion: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var grantId: Int64?
+    public var kind: String
+
+    public var findingKind: FindingKind? { FindingKind(rawValue: kind) }
+    public var appliesToAllFolders: Bool { grantId == nil }
+}
+
 public struct ActivityEvent: Codable, Hashable, Sendable, Identifiable {
     public var id: Int64
     public var atMs: Int64
@@ -197,22 +260,26 @@ public struct ActivityEvent: Codable, Hashable, Sendable, Identifiable {
 public struct SessionView: Codable, Hashable, Sendable {
     public var grants: [Grant]
     public var exclusions: [Exclusion]
+    public var classExclusions: [ClassExclusion]
     public var activity: [ActivityEvent]
     public var canPersist: Bool
     public var blockingError: String?
     public var notice: String?
     public var scanningGrantId: Int64?
     public var scannedGrantIds: [Int64]
+    public var previewRevision: UInt64
 
     public static let empty = SessionView(
         grants: [],
         exclusions: [],
+        classExclusions: [],
         activity: [],
         canPersist: false,
         blockingError: nil,
         notice: nil,
         scanningGrantId: nil,
-        scannedGrantIds: []
+        scannedGrantIds: [],
+        previewRevision: 0
     )
 }
 

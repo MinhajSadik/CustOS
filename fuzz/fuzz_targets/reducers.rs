@@ -1,8 +1,8 @@
 #![no_main]
 
 use custos_core::{
-    AgentReducer, CatalogEntry, CleanupPlan, EntryKind, FileIdentity, FindingReducer, LifecycleState,
-    ProcessObservation, TotalsAccumulator,
+    AgentReducer, CatalogEntry, CleanupPlan, EntryKind, FileIdentity, FindingKind, FindingReducer, LifecycleState,
+    PlanExclusions, PreviewStatus, ProcessObservation, Revalidation, TotalsAccumulator,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -76,8 +76,29 @@ fuzz_target!(|data: &[u8]| {
     let totals = totals.finish();
     assert!(totals.unique_logical_bytes <= totals.named_logical_bytes);
     assert!(totals.unique_regular_files <= totals.regular_names);
-    let excluded: Vec<&str> = directories.iter().take(3).map(String::as_str).collect();
-    let plan = CleanupPlan::make(&findings, &excluded);
+    let selector = data.last().copied().unwrap_or(0);
+    let exclusions = PlanExclusions {
+        paths: directories.iter().take(3).map(String::as_str).collect(),
+        kinds: FindingKind::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| selector & (1 << (index % 8)) != 0)
+            .map(|(_, kind)| kind)
+            .collect(),
+    };
+    let preview = PreviewStatus::evaluate(
+        None,
+        0,
+        Revalidation {
+            root_state: None,
+            processes,
+        },
+        0,
+    );
+    let plan = CleanupPlan::make(&findings, &exclusions, preview);
+    assert_eq!(plan.excluded_by_path + plan.excluded_by_class, plan.excluded_count);
+    assert!(plan.findings.iter().all(|finding| !exclusions.kinds.contains(&finding.kind)));
+    assert!(!plan.preview.execution_eligible);
     assert_eq!(plan.executable_count, 0);
     assert_eq!(plan.potentially_reclaimable_bytes, None);
     assert!(plan.findings.iter().all(|finding| !finding.action.is_executable()));

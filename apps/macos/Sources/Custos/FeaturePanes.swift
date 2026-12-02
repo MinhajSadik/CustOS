@@ -13,14 +13,18 @@ struct CleanupPane: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let grant = model.selectedGrant {
-                let findings = model.plan(for: grant.id)?.findings ?? []
-                let excluded = model.plan(for: grant.id)?.excludedCount ?? 0
+                let plan = model.plan(for: grant.id)
+                let findings = plan?.findings ?? []
+                let selectedFinding = selection.flatMap { id in findings.first { $0.id == id } }
                 HStack {
                     Text(grant.path).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Text("\(findings.count) shown, \(excluded) excluded")
+                    Text("\(findings.count) shown, \(plan?.excludedByPath ?? 0) excluded by item, \(plan?.excludedByClass ?? 0) by class")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                }
+                if let preview = plan?.preview {
+                    PreviewStatusView(preview: preview) { model.recheckPreview(grant.id) }
                 }
                 Table(findings, selection: $selection) {
                     TableColumn("Resource") { finding in
@@ -43,14 +47,27 @@ struct CleanupPane: View {
                 .accessibilityLabel("Findings")
                 HStack {
                     Button("Exclude") {
-                        guard let selection, let finding = findings.first(where: { $0.id == selection }) else { return }
-                        model.exclude(finding: finding, grantID: grant.id)
+                        guard let selectedFinding else { return }
+                        model.exclude(finding: selectedFinding, grantID: grant.id)
                     }
-                    .disabled(selection == nil)
-                    Text("Excluded items stay on disk and remain in the storage totals.")
+                    .disabled(selectedFinding == nil)
+                    Menu("Exclude Class") {
+                        if let selectedFinding {
+                            Button("\(selectedFinding.kind.classTitle) in This Folder") {
+                                model.excludeClass(selectedFinding.kind, grantID: grant.id, allFolders: false)
+                            }
+                            Button("\(selectedFinding.kind.classTitle) in All Folders") {
+                                model.excludeClass(selectedFinding.kind, grantID: grant.id, allFolders: true)
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    .disabled(selectedFinding == nil)
+                    .accessibilityHint("Hides every finding of the selected item's class from this preview. Protection rules still apply.")
+                    Text("Excluded items stay on disk and remain in the storage totals. Protection rules still apply.")
                         .foregroundStyle(.secondary)
                 }
-                if let selection, let finding = findings.first(where: { $0.id == selection }) {
+                if let finding = selectedFinding {
                     GroupBox("Why this is listed") {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(Array(finding.reasons.enumerated()), id: \.offset) { _, reason in
@@ -77,6 +94,57 @@ struct CleanupPane: View {
         }
         .padding(20)
         .navigationTitle("Cleanup")
+        .onAppear {
+            if let grantID = model.selectedGrantID { model.recheckPreview(grantID) }
+        }
+        .onChange(of: model.selectedGrantID) { _, grantID in
+            selection = nil
+            if let grantID { model.recheckPreview(grantID) }
+        }
+    }
+}
+
+struct PreviewStatusView: View {
+    var preview: PreviewStatus
+    var recheck: () -> Void
+
+    var body: some View {
+        GroupBox("Preview status") {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(headline).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Check Again", action: recheck)
+                        .accessibilityHint("Checks the folder and agent activity again without scanning.")
+                }
+                ForEach(preview.problems, id: \.code) { reason in
+                    Text(reason.detail).fixedSize(horizontal: false, vertical: true)
+                }
+                if let notWatched = preview.notWatched {
+                    Text(notWatched.detail)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(preview.executionReason.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var headline: String {
+        let scanned = preview.scannedAt?.formatted(date: .abbreviated, time: .standard) ?? "an earlier scan"
+        switch (preview.validity, preview.coverage) {
+        case (.noScan, _), (_, .none):
+            return "No preview yet."
+        case (.outdated, _):
+            return "Outdated. Scan again before relying on this preview."
+        case (.current, .partial):
+            return "Partial. Matches the scan from \(scanned), which did not cover everything."
+        case (.current, .complete):
+            return "Matches the scan from \(scanned)."
+        }
     }
 }
 
@@ -236,6 +304,25 @@ struct SettingsPane: View {
                             Spacer()
                             Button("Remove") { model.removeExclusion(row.1) }
                                 .accessibilityLabel("Remove exclusion \(row.1.relativePath == "." ? "(granted folder)" : row.1.relativePath) in \(row.0)")
+                                .accessibilityInputLabels(["Remove"])
+                        }
+                    }
+                }
+                GroupBox("Class exclusions") {
+                    if model.classExclusions.isEmpty {
+                        Text("None. A class exclusion hides every finding of one class from the cleanup preview. Inventory, storage totals, and protection rules are not affected.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(model.classExclusions) { exclusion in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(model.classTitle(exclusion))
+                                Text(model.scopeTitle(exclusion)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer()
+                            Button("Remove") { model.removeClassExclusion(exclusion) }
+                                .accessibilityLabel("Remove class exclusion \(model.classTitle(exclusion)), \(model.scopeTitle(exclusion))")
                                 .accessibilityInputLabels(["Remove"])
                         }
                     }

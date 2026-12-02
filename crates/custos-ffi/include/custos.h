@@ -52,6 +52,16 @@ enum CustosStatus custos_session_remove_exclusion(const struct CustosSession *se
                                                   int64_t exclusion_id,
                                                   char **out_json);
 
+enum CustosStatus custos_session_add_class_exclusion(const struct CustosSession *session,
+                                                     int64_t grant_id,
+                                                     bool all_folders,
+                                                     const char *kind,
+                                                     char **out_json);
+
+enum CustosStatus custos_session_remove_class_exclusion(const struct CustosSession *session,
+                                                        int64_t exclusion_id,
+                                                        char **out_json);
+
 enum CustosStatus custos_session_clear_activity(const struct CustosSession *session,
                                                 char **out_json);
 

@@ -14,6 +14,15 @@ pub struct FileIdentity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RootState {
+    pub identity: FileIdentity,
+    pub permissions: u32,
+    pub owner: u32,
+    pub group: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum EntryKind {
     Regular,
     Directory,

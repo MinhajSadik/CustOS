@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use custos_core::{
     ActivityEvidence, AgentFamily, AgentLayout, CleanupPlan, CoverageGap, CoverageNote, DirectoryJob,
-    FindingKind, HostFacts, LifecycleState, ProcessObservation, ScanBudget, ScanSnapshot, VolumeReading,
+    FindingKind, HostFacts, LifecycleState, PlanExclusions, PreviewStatus, ProcessObservation, Revalidation,
+    ScanBudget, ScanSnapshot, VolumeReading,
 };
 use custos_platform::{MacPlatform, MacRoot};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform, scan};
@@ -236,7 +237,12 @@ fn agent_layouts_are_metadata_only_and_caches_stay_inactionable() {
     assert!(has(".git", &|finding| finding.kind
         == FindingKind::SourceControlDirectory));
     assert!(has(".env", &|finding| finding.kind == FindingKind::CredentialFile));
-    let plan = CleanupPlan::make(&snapshot.findings, &["node_modules"]);
+    let preview = PreviewStatus::evaluate(Some((&snapshot, 1)), 0, Revalidation::at_scan(&snapshot), 0);
+    let plan = CleanupPlan::make(
+        &snapshot.findings,
+        &PlanExclusions::paths(["node_modules"]),
+        preview,
+    );
     assert_eq!(plan.executable_count, 0);
     assert!(!plan.findings.iter().any(
         |finding| finding.relative_path == "node_modules" || finding.relative_path == "node_modules/.env"
@@ -425,6 +431,23 @@ fn root_symlink_is_followed_once() {
     let expected = fs::canonicalize(real.path()).expect("canonical");
     assert_eq!(followed, vec![expected.to_str().expect("utf8").to_owned()]);
     assert!(snapshot.is_complete());
+    let metadata = fs::metadata(real.path()).expect("metadata");
+    let state = snapshot.root_state.expect("root state");
+    assert_eq!(state.identity.device, metadata.dev());
+    assert_eq!(state.identity.inode, metadata.ino());
+    assert_eq!(state.permissions, metadata.mode() & 0o7777);
+    assert_eq!(state.owner, metadata.uid());
+    assert_eq!(state.group, metadata.gid());
+    assert_eq!(
+        MacPlatform::new().root_state(link.to_str().expect("utf8")),
+        Some(state)
+    );
+    let missing = run(&link_parent.path().join("missing"));
+    assert_eq!(missing.root_state, None);
+    assert_eq!(
+        MacPlatform::new().root_state(link_parent.path().join("missing").to_str().expect("utf8")),
+        None
+    );
 }
 
 #[test]
@@ -471,6 +494,7 @@ fn observed_agent_process_puts_agent_findings_on_hold() {
         .find(|finding| finding.relative_path == ".claude")
         .expect("claude");
     assert_eq!(claude.state, LifecycleState::ActiveHold);
+    assert_eq!(snapshot.processes, platform.processes);
     let git = snapshot
         .findings
         .iter()

@@ -10,9 +10,9 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::legacy::{LegacyError, parse_legacy};
-use crate::state::{ActivityEvent, Exclusion, Grant, PersistedState};
+use crate::state::{ActivityEvent, ClassExclusion, Exclusion, Grant, PersistedState};
 
-pub const STORE_SCHEMA_VERSION: i64 = 1;
+pub const STORE_SCHEMA_VERSION: i64 = 2;
 pub const APPLICATION_ID: i64 = 0x4375_7374;
 pub const DATABASE_NAME: &str = "custos.sqlite3";
 pub const LEGACY_STATE_NAME: &str = "state.json";
@@ -44,6 +44,19 @@ CREATE TABLE meta (
     value TEXT NOT NULL
 ) STRICT;
 ";
+
+const CLASS_EXCLUSIONS_SCHEMA: &str = "
+CREATE TABLE class_exclusions (
+    id INTEGER PRIMARY KEY,
+    grant_id INTEGER REFERENCES grants(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    UNIQUE (grant_id, kind)
+) STRICT;
+CREATE UNIQUE INDEX class_exclusions_all_folders ON class_exclusions (kind) WHERE grant_id IS NULL;
+";
+
+const UPGRADE_FAILED: &str =
+    "Custos could not upgrade its settings database from schema 1. It was left unchanged.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -468,7 +481,16 @@ fn configure(connection: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn upgrade_from_schema_1(connection: &mut Connection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(CLASS_EXCLUSIONS_SCHEMA)?;
+    transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
+    set_meta(&transaction, "upgraded_from_schema", "1")?;
+    transaction.commit()
+}
+
 fn write_state(connection: &Connection, state: &PersistedState) -> rusqlite::Result<()> {
+    connection.execute("DELETE FROM class_exclusions", [])?;
     connection.execute("DELETE FROM exclusions", [])?;
     connection.execute("DELETE FROM activity", [])?;
     connection.execute("DELETE FROM grants", [])?;
@@ -484,6 +506,13 @@ fn write_state(connection: &Connection, state: &PersistedState) -> rusqlite::Res
             connection.prepare("INSERT INTO exclusions (id, grant_id, relative_path) VALUES (?1, ?2, ?3)")?;
         for exclusion in &state.exclusions {
             insert.execute(params![exclusion.id, exclusion.grant_id, exclusion.relative_path])?;
+        }
+    }
+    {
+        let mut insert =
+            connection.prepare("INSERT INTO class_exclusions (id, grant_id, kind) VALUES (?1, ?2, ?3)")?;
+        for exclusion in &state.class_exclusions {
+            insert.execute(params![exclusion.id, exclusion.grant_id, exclusion.kind])?;
         }
     }
     {
@@ -532,6 +561,16 @@ fn load_state(connection: &Connection) -> rusqlite::Result<PersistedState> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let class_exclusions = connection
+        .prepare("SELECT id, grant_id, kind FROM class_exclusions ORDER BY id")?
+        .query_map([], |row| {
+            Ok(ClassExclusion {
+                id: row.get(0)?,
+                grant_id: row.get(1)?,
+                kind: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let activity = connection
         .prepare("SELECT id, at_ms, kind, root_path, summary FROM activity ORDER BY id")?
         .query_map([], |row| {
@@ -553,6 +592,7 @@ fn load_state(connection: &Connection) -> rusqlite::Result<PersistedState> {
         .iter()
         .map(|grant| grant.id)
         .chain(exclusions.iter().map(|exclusion| exclusion.id))
+        .chain(class_exclusions.iter().map(|exclusion| exclusion.id))
         .chain(activity.iter().map(|event| event.id))
         .max()
         .unwrap_or(0);
@@ -563,6 +603,7 @@ fn load_state(connection: &Connection) -> rusqlite::Result<PersistedState> {
     Ok(PersistedState {
         grants,
         exclusions,
+        class_exclusions,
         activity,
         next_id,
     })
@@ -685,6 +726,7 @@ impl Store {
                 .map_err(|_| unreadable())?;
             let initialised = transaction
                 .execute_batch(SCHEMA)
+                .and_then(|()| transaction.execute_batch(CLASS_EXCLUSIONS_SCHEMA))
                 .and_then(|()| transaction.pragma_update(None, "application_id", APPLICATION_ID))
                 .and_then(|()| transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION))
                 .and_then(|()| write_state(&transaction, &initial))
@@ -712,6 +754,8 @@ impl Store {
             ));
         } else if user_version < 1 {
             return Err("The settings database is incomplete. It was left unchanged.".to_owned());
+        } else if user_version == 1 {
+            upgrade_from_schema_1(&mut connection).map_err(|_| UPGRADE_FAILED.to_owned())?;
         }
         let state = load_state(&connection).map_err(|_| unreadable())?;
         verify_unchanged(&folder, identity).map_err(|reason| {
@@ -797,14 +841,15 @@ mod tests {
         assert_eq!(mode(&directory.join(DATABASE_NAME)), 0o600);
         assert_eq!(mode(&directory), 0o700);
 
+        let newer = STORE_SCHEMA_VERSION + 1;
         let connection = Connection::open(directory.join(DATABASE_NAME)).expect("raw open");
         connection
-            .pragma_update(None, "user_version", 2)
+            .pragma_update(None, "user_version", newer)
             .expect("bump schema");
         drop(connection);
         let before = fs::read(directory.join(DATABASE_NAME)).expect("read");
         let reason = refused(&directory);
-        assert!(reason.contains("schema 2"), "{reason}");
+        assert!(reason.contains(&format!("schema {newer}")), "{reason}");
         assert_eq!(fs::read(directory.join(DATABASE_NAME)).expect("read"), before);
 
         let other = temp.path().join("Other");
@@ -1255,5 +1300,146 @@ mod tests {
         let (_, reloaded, _) = ready(temp.path());
         assert_eq!(reloaded.grants, state.grants);
         assert!(reloaded.exclusions.is_empty());
+    }
+
+    fn schema_1_database(directory: &Path) -> PathBuf {
+        DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(directory)
+            .expect("mkdir");
+        let path = directory.join(DATABASE_NAME);
+        let connection = Connection::open(&path).expect("create");
+        connection.execute_batch(SCHEMA).expect("schema 1");
+        connection
+            .pragma_update(None, "application_id", APPLICATION_ID)
+            .expect("application id");
+        connection
+            .pragma_update(None, "user_version", 1)
+            .expect("version");
+        connection
+            .execute_batch(
+                "INSERT INTO grants (id, path, created_at_ms) VALUES (1, '/work', 5);
+                 INSERT INTO exclusions (id, grant_id, relative_path) VALUES (2, 1, 'node_modules');
+                 INSERT INTO meta (key, value) VALUES ('next_id', '3');",
+            )
+            .expect("rows");
+        drop(connection);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
+        path
+    }
+
+    fn header_version(path: &Path) -> i64 {
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .expect("read only")
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("version")
+    }
+
+    #[test]
+    fn schema_1_settings_are_upgraded_in_place_and_keep_their_data() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        let path = schema_1_database(&directory);
+        let (mut store, mut state, _) = ready(&directory);
+        assert_eq!(header_version(&path), STORE_SCHEMA_VERSION);
+        assert_eq!(state.grants.len(), 1);
+        assert_eq!(state.grants[0].path, "/work");
+        assert_eq!(state.exclusions[0].relative_path, "node_modules");
+        assert!(state.class_exclusions.is_empty());
+        assert_eq!(state.next_id(), 3);
+        let upgraded: String = store
+            .connection()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'upgraded_from_schema'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("upgrade recorded");
+        assert_eq!(upgraded, "1");
+        for (grant_id, kind) in [
+            (Some(1), "credentialFile"),
+            (None, "packageOrBuildDirectory"),
+            (None, "kindFromANewerVersion"),
+        ] {
+            let id = state.allocate_id();
+            state.class_exclusions.push(ClassExclusion {
+                id,
+                grant_id,
+                kind: kind.to_owned(),
+            });
+        }
+        store.save(&state).expect("save");
+        let duplicate_global = store.connection().execute(
+            "INSERT INTO class_exclusions (id, grant_id, kind) VALUES (99, NULL, 'packageOrBuildDirectory')",
+            [],
+        );
+        assert!(duplicate_global.is_err());
+        drop(store);
+        let (_, reloaded, _) = ready(&directory);
+        assert_eq!(reloaded.class_exclusions, state.class_exclusions);
+        assert!(reloaded.next_id() > state.class_exclusions.last().map_or(0, |exclusion| exclusion.id));
+        let (_, reopened, _) = ready(&directory);
+        assert_eq!(reopened, reloaded);
+    }
+
+    #[test]
+    fn failed_upgrade_rolls_back_and_leaves_schema_1() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        let path = schema_1_database(&directory);
+        Connection::open(&path)
+            .expect("open")
+            .execute_batch("CREATE TABLE class_exclusions (unrelated TEXT);")
+            .expect("conflicting table");
+        let reason = refused(&directory);
+        assert_eq!(reason, UPGRADE_FAILED);
+        assert_eq!(header_version(&path), 1);
+        let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).expect("open");
+        let grants: i64 = connection
+            .query_row("SELECT count(*) FROM grants", [], |row| row.get(0))
+            .expect("grants");
+        assert_eq!(grants, 1);
+        let upgraded: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM meta WHERE key = 'upgraded_from_schema'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("meta");
+        assert_eq!(upgraded, 0);
+        let index: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name = 'class_exclusions_all_folders'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("index");
+        assert_eq!(index, 0);
+    }
+
+    #[test]
+    fn class_exclusions_follow_their_grant_when_it_is_removed() {
+        let temp = tempfile::tempdir().expect("temp");
+        let (mut store, mut state, _) = ready(temp.path());
+        let grant = state.allocate_id();
+        state.grants.push(Grant {
+            id: grant,
+            path: "/a".to_owned(),
+            created_at_ms: 0,
+        });
+        let scoped = state.allocate_id();
+        state.class_exclusions.push(ClassExclusion {
+            id: scoped,
+            grant_id: Some(grant),
+            kind: "credentialFile".to_owned(),
+        });
+        store.save(&state).expect("save");
+        let mut orphaned = state.clone();
+        orphaned.grants.clear();
+        assert!(store.save(&orphaned).is_err());
+        drop(store);
+        let (_, reloaded, _) = ready(temp.path());
+        assert_eq!(reloaded.class_exclusions, state.class_exclusions);
     }
 }

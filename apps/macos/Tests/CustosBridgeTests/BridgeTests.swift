@@ -88,6 +88,27 @@ final class BridgeTests: XCTestCase {
         _ = try engine.removeExclusion(id: try XCTUnwrap(excluded.exclusions.first).id)
         XCTAssertNotNil(try engine.snapshot(grantID: added.grantId))
 
+        XCTAssertEqual(plan.preview.validity, .current)
+        XCTAssertEqual(plan.preview.coverage, .complete)
+        XCTAssertFalse(plan.preview.executionEligible)
+        XCTAssertEqual(plan.preview.executionReason.code, "execution.revalidation-required")
+        let scoped = try engine.addClassExclusion(grantID: added.grantId, allFolders: false, kind: .credentialFile)
+        XCTAssertEqual(scoped.classExclusions.map(\.grantId), [added.grantId])
+        let global = try engine.addClassExclusion(grantID: added.grantId, allFolders: true, kind: .packageOrBuildDirectory)
+        XCTAssertEqual(global.classExclusions.last?.appliesToAllFolders, true)
+        XCTAssertGreaterThan(global.previewRevision, scoped.previewRevision)
+        let classPlan = try engine.plan(grantID: added.grantId)
+        XCTAssertEqual(classPlan.excludedByClass, 2)
+        XCTAssertEqual(classPlan.preview.snapshotId, plan.preview.snapshotId)
+        XCTAssertFalse(classPlan.findings.contains { $0.kind == .credentialFile || $0.kind == .packageOrBuildDirectory })
+        let scopedID = try XCTUnwrap(scoped.classExclusions.first).id
+        _ = try engine.removeClassExclusion(id: scopedID)
+        XCTAssertThrowsError(try engine.removeClassExclusion(id: scopedID)) { error in
+            guard case CustosError.request(let status, _) = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(status, "notFound")
+        }
+        XCTAssertTrue(try engine.plan(grantID: added.grantId).findings.contains { $0.kind == .credentialFile })
+
         let revoked = try engine.revokeGrant(id: added.grantId)
         XCTAssertTrue(revoked.grants.isEmpty)
         XCTAssertNil(try engine.snapshot(grantID: added.grantId))

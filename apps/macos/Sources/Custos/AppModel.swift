@@ -202,6 +202,17 @@ final class AppModel {
         view.exclusions.filter { $0.grantId == grantID }
     }
 
+    var classExclusions: [ClassExclusion] { view.classExclusions }
+
+    func classTitle(_ exclusion: ClassExclusion) -> String {
+        exclusion.findingKind?.classTitle ?? "Unrecognized class \(exclusion.kind)"
+    }
+
+    func scopeTitle(_ exclusion: ClassExclusion) -> String {
+        guard let grantID = exclusion.grantId else { return "All folders" }
+        return grants.first { $0.id == grantID }?.path ?? "A folder that is no longer granted"
+    }
+
     func chooseFolders(startingAt url: URL? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -302,6 +313,26 @@ final class AppModel {
         }
     }
 
+    func excludeClass(_ kind: FindingKind, grantID: Int64, allFolders: Bool) {
+        guard let engine else { return }
+        perform {
+            view = try engine.addClassExclusion(grantID: grantID, allFolders: allFolders, kind: kind)
+            refreshPlan(grantID)
+        }
+    }
+
+    func removeClassExclusion(_ exclusion: ClassExclusion) {
+        guard let engine else { return }
+        perform {
+            view = try engine.removeClassExclusion(id: exclusion.id)
+        }
+    }
+
+    func recheckPreview(_ grantID: Int64) {
+        guard grants.contains(where: { $0.id == grantID }) else { return }
+        refreshPlan(grantID)
+    }
+
     func clearActivity() {
         guard let engine else { return }
         perform {
@@ -342,6 +373,7 @@ final class AppModel {
             } else if let engine, let fresh = try? engine.view() {
                 view = fresh
             }
+            refreshOutdatedPlans()
         case .failure(let error):
             if isCurrent {
                 requestError = (error as? CustosError)?.message ?? "The scan could not be completed."
@@ -354,9 +386,21 @@ final class AppModel {
         plans[grantID] = try? engine.plan(grantID: grantID)
     }
 
+    private func refreshOutdatedPlans() {
+        let granted = Set(grants.map(\.id))
+        for (grantID, plan) in plans {
+            if !granted.contains(grantID) {
+                plans[grantID] = nil
+            } else if plan.preview.previewRevision != view.previewRevision {
+                refreshPlan(grantID)
+            }
+        }
+    }
+
     private func perform(_ body: () throws -> Void) {
         do {
             try body()
+            refreshOutdatedPlans()
             requestError = nil
         } catch let error as CustosError {
             requestError = error.message

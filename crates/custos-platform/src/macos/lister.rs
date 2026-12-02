@@ -4,6 +4,7 @@ use std::os::fd::{AsFd, OwnedFd};
 
 use custos_core::{
     BlockSharing, Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, EntryKind, FileIdentity,
+    RootState,
 };
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat};
@@ -113,6 +114,12 @@ pub(crate) fn prepare_root(path: &str) -> Result<PreparedRoot<MacRoot>, Coverage
             sharing: BlockSharing::default(),
         },
         notes,
+        state: RootState {
+            identity: root_identity,
+            permissions: u32::from(opened.st_mode) & 0o7777,
+            owner: opened.st_uid,
+            group: opened.st_gid,
+        },
     })
 }
 

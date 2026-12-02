@@ -4,7 +4,8 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use custos_core::{
-    AgentReducer, CatalogEntry, CleanupPlan, EntryKind, FileIdentity, FindingReducer, ProcessObservation,
+    AgentReducer, CatalogEntry, CleanupPlan, EntryKind, FileIdentity, FindingReducer, PlanExclusions,
+    PreviewStatus, ProcessObservation, Revalidation,
 };
 
 fn synthetic_entries(projects: u64) -> Vec<CatalogEntry> {
@@ -54,6 +55,15 @@ fn synthetic_entries(projects: u64) -> Vec<CatalogEntry> {
 
 fn reducers(criterion: &mut Criterion) {
     let entries = synthetic_entries(100);
+    let preview = PreviewStatus::evaluate(
+        None,
+        0,
+        Revalidation {
+            root_state: None,
+            processes: ProcessObservation::default(),
+        },
+        0,
+    );
     criterion.bench_function("finding_and_agent_reducers_88k_entries", |bench| {
         bench.iter(|| {
             let mut findings = FindingReducer::new("/bench");
@@ -63,7 +73,11 @@ fn reducers(criterion: &mut Criterion) {
                 agents.observe(entry);
             }
             let findings = findings.into_findings();
-            let plan = CleanupPlan::make(&findings, &["workspace/project-1"]);
+            let plan = CleanupPlan::make(
+                &findings,
+                &PlanExclusions::paths(["workspace/project-1"]),
+                preview.clone(),
+            );
             black_box((
                 plan.findings.len(),
                 agents.reports("/bench", &ProcessObservation::default()).len(),

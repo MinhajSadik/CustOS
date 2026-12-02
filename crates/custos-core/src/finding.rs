@@ -65,6 +65,23 @@ pub enum FindingKind {
 }
 
 impl FindingKind {
+    pub const ALL: [FindingKind; 10] = [
+        Self::SourceControlDirectory,
+        Self::PackageOrBuildDirectory,
+        Self::CredentialFile,
+        Self::DatabaseFile,
+        Self::ClaudeDirectory,
+        Self::CodexDirectory,
+        Self::ClaudeScratchpad,
+        Self::SourceControlLink,
+        Self::Backup,
+        Self::SyncRoot,
+    ];
+
+    pub fn from_identifier(identifier: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == identifier)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::SourceControlDirectory => "sourceControlDirectory",
@@ -157,6 +174,51 @@ impl Finding {
             "(granted folder)"
         } else {
             &self.relative_path
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_identifiers_are_stable_unique_and_match_the_serialized_form() {
+        let mut seen = std::collections::HashSet::new();
+        for kind in FindingKind::ALL {
+            assert!(seen.insert(kind.as_str()), "{kind:?}");
+            assert_eq!(FindingKind::from_identifier(kind.as_str()), Some(kind));
+            assert_eq!(
+                serde_json::to_value(kind).expect("serialize"),
+                serde_json::Value::String(kind.as_str().to_owned())
+            );
+        }
+        assert_eq!(FindingKind::from_identifier("PackageOrBuildDirectory"), None);
+        assert_eq!(FindingKind::from_identifier("futureKind"), None);
+        assert_eq!(
+            FindingKind::PackageOrBuildDirectory.as_str(),
+            "packageOrBuildDirectory"
+        );
+    }
+
+    #[test]
+    fn every_kind_is_listed_once_in_order() {
+        fn position(kind: FindingKind) -> usize {
+            match kind {
+                FindingKind::SourceControlDirectory => 0,
+                FindingKind::PackageOrBuildDirectory => 1,
+                FindingKind::CredentialFile => 2,
+                FindingKind::DatabaseFile => 3,
+                FindingKind::ClaudeDirectory => 4,
+                FindingKind::CodexDirectory => 5,
+                FindingKind::ClaudeScratchpad => 6,
+                FindingKind::SourceControlLink => 7,
+                FindingKind::Backup => 8,
+                FindingKind::SyncRoot => 9,
+            }
+        }
+        for (index, kind) in FindingKind::ALL.into_iter().enumerate() {
+            assert_eq!(position(kind), index);
         }
     }
 }
