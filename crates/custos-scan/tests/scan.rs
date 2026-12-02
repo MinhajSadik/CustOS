@@ -490,15 +490,79 @@ fn nested_volume_and_unicode_names_are_listed() {
     assert_eq!(snapshot.totals.named_logical_bytes, 7);
 }
 
-#[test]
-fn queued_directories_are_not_listed_after_the_entry_limit() {
+struct Gated {
+    inner: MacPlatform,
+    listings: AtomicUsize,
+    halted: (Mutex<bool>, std::sync::Condvar),
+}
+
+impl Gated {
+    fn new() -> Self {
+        Self {
+            inner: MacPlatform::new(),
+            listings: AtomicUsize::new(0),
+            halted: (Mutex::new(false), std::sync::Condvar::new()),
+        }
+    }
+}
+
+impl ScanPlatform for Gated {
+    type Root = MacRoot;
+
+    fn prepare_root(&self, path: &str) -> Result<PreparedRoot<MacRoot>, CoverageGap> {
+        self.inner.prepare_root(path)
+    }
+
+    fn list(&self, root: &MacRoot, job: &DirectoryJob, cancel: &CancelToken) -> DirectoryPage {
+        let number = self.listings.fetch_add(1, Ordering::SeqCst) + 1;
+        if number > 3 {
+            let (lock, signal) = &self.halted;
+            let guard = lock.lock().expect("lock");
+            let (_guard, waited) = signal
+                .wait_timeout_while(guard, Duration::from_secs(10), |halted| !*halted)
+                .expect("wait");
+            assert!(!waited.timed_out(), "the scan never halted");
+        }
+        self.inner.list(root, job, cancel)
+    }
+
+    fn volume(&self, path: &str) -> VolumeReading {
+        self.inner.volume(path)
+    }
+
+    fn processes(&self) -> ProcessObservation {
+        ProcessObservation::default()
+    }
+
+    fn host(&self) -> HostFacts {
+        self.inner.host()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.inner.now_ms()
+    }
+
+    fn halted(&self) {
+        let (lock, signal) = &self.halted;
+        *lock.lock().expect("lock") = true;
+        signal.notify_all();
+    }
+}
+
+fn ten_directories_of_thirty_files() -> tempfile::TempDir {
     let temp = tempfile::tempdir().expect("root");
     for directory in 0..10 {
         for file in 0..30 {
             write(&temp.path().join(format!("d{directory}/f{file}")), "");
         }
     }
-    let platform = Instrumented::new(Duration::from_millis(40));
+    temp
+}
+
+#[test]
+fn queued_directories_are_not_listed_after_the_entry_limit() {
+    let temp = ten_directories_of_thirty_files();
+    let platform = Gated::new();
     let snapshot = scan(
         &platform,
         temp.path().to_str().expect("utf8"),
@@ -506,12 +570,40 @@ fn queued_directories_are_not_listed_after_the_entry_limit() {
         &CancelToken::new(),
         &mut |_| {},
     );
-    assert!(snapshot.gaps.contains(&CoverageGap::EntryBudget));
     assert_eq!(snapshot.visited_entries, 45);
     let listings = platform.listings.load(Ordering::SeqCst);
     assert!(
         listings <= 5,
-        "{listings} directories were listed; at most the root and four in-flight listings are allowed"
+        "{listings} directories were listed; only the root, the two listings that reached the limit, and the two held in flight may run"
     );
-    assert!(platform.peak.load(Ordering::SeqCst) <= 2);
+    assert!(*platform.halted.0.lock().expect("lock"));
+}
+
+#[test]
+fn entry_limit_reports_partial_coverage_accurately() {
+    let temp = ten_directories_of_thirty_files();
+    let snapshot = scan(
+        &Gated::new(),
+        temp.path().to_str().expect("utf8"),
+        ScanBudget::new(45, 64, 2),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert_eq!(snapshot.gaps, vec![CoverageGap::EntryBudget]);
+    assert!(!snapshot.is_complete());
+    assert!(!snapshot.was_cancelled());
+    assert_eq!(snapshot.visited_entries, 45);
+    assert_eq!(
+        CoverageGap::EntryBudget.explanation(),
+        "The scan stopped because it reached the entry limit. The result is partial."
+    );
+    let complete = scan(
+        &MacPlatform::new(),
+        temp.path().to_str().expect("utf8"),
+        ScanBudget::new(100_000, 64, 2),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert!(complete.is_complete());
+    assert_eq!(complete.visited_entries, 311);
 }

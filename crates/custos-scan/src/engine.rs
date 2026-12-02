@@ -50,12 +50,14 @@ pub trait ScanPlatform: Sync {
     fn processes(&self) -> ProcessObservation;
     fn host(&self) -> HostFacts;
     fn now_ms(&self) -> i64;
+    fn halted(&self) {}
 }
 
 struct Coordinator<'a> {
     budget: ScanBudget,
     cancel: &'a CancelToken,
     stop: &'a AtomicBool,
+    on_halt: &'a dyn Fn(),
     progress: &'a mut dyn FnMut(u64),
     totals: TotalsAccumulator,
     findings: FindingReducer,
@@ -86,8 +88,10 @@ impl Coordinator<'_> {
 
     fn halt_now(&mut self) {
         self.halt = true;
-        self.stop.store(true, Ordering::Release);
         self.pending.clear();
+        if !self.stop.swap(true, Ordering::AcqRel) {
+            (self.on_halt)();
+        }
     }
 
     fn stop_for_cancel(&mut self) {
@@ -188,10 +192,12 @@ pub fn scan<P: ScanPlatform>(
         notes,
     } = prepared;
     let stop = AtomicBool::new(false);
+    let notify_halt = || platform.halted();
     let mut coordinator = Coordinator {
         budget,
         cancel,
         stop: &stop,
+        on_halt: &notify_halt,
         progress,
         totals: TotalsAccumulator::new(),
         findings: FindingReducer::new(&resolved_path),
