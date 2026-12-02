@@ -83,6 +83,9 @@ fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
         );
     }
     println!("Files that may share blocks: {}", totals.may_share_block_files);
+    if totals.share_flag_unknown > 0 {
+        println!("Share flag not reported for {} files", totals.share_flag_unknown);
+    }
     println!("Potentially reclaimable: none qualified");
     println!();
     println!("{}", plan.statement);

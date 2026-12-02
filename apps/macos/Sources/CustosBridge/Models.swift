@@ -101,6 +101,7 @@ public struct StorageTotals: Codable, Hashable, Sendable {
     public var uniquePrivateBytes: Int64
     public var privateSizeUnknown: UInt64
     public var mayShareBlockFiles: UInt64
+    public var shareFlagUnknown: UInt64
 }
 
 public struct VolumeReading: Codable, Hashable, Sendable {

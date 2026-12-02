@@ -71,6 +71,7 @@ pub struct StorageTotals {
     pub unique_private_bytes: i64,
     pub private_size_unknown: u64,
     pub may_share_block_files: u64,
+    pub share_flag_unknown: u64,
 }
 
 #[derive(Debug, Default)]
@@ -107,8 +108,10 @@ impl TotalsAccumulator {
                         }
                         None => totals.private_size_unknown += 1,
                     }
-                    if entry.sharing.may_share_blocks == Some(true) {
-                        totals.may_share_block_files += 1;
+                    match entry.sharing.may_share_blocks {
+                        Some(true) => totals.may_share_block_files += 1,
+                        Some(false) => {}
+                        None => totals.share_flag_unknown += 1,
                     }
                 }
             }
@@ -284,6 +287,7 @@ mod tests {
         assert_eq!(totals.unique_private_bytes, 4096 + 8192);
         assert_eq!(totals.private_size_unknown, 1);
         assert_eq!(totals.may_share_block_files, 1);
+        assert_eq!(totals.share_flag_unknown, 1);
     }
 
     #[test]
