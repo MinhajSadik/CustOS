@@ -7,7 +7,7 @@ use custos_core::{
     RootState,
 };
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot};
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat};
+use rustix::fs::{Access, AtFlags, Dir, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 
 const DARWIN_O_RESOLVE_BENEATH: u32 = 0x0000_1000;
@@ -89,6 +89,7 @@ pub(crate) fn prepare_root(path: &str) -> Result<PreparedRoot<MacRoot>, Coverage
         return Err(CoverageGap::NotDirectory);
     }
     let root_identity = identity(&opened);
+    let access = effective_access(&descriptor);
     let name = if resolved == "/" {
         "/".to_owned()
     } else {
@@ -119,8 +120,20 @@ pub(crate) fn prepare_root(path: &str) -> Result<PreparedRoot<MacRoot>, Coverage
             permissions: u32::from(opened.st_mode) & 0o7777,
             owner: opened.st_uid,
             group: opened.st_gid,
+            effective_access: access,
         },
     })
+}
+
+fn effective_access(directory: &OwnedFd) -> u8 {
+    [
+        (Access::READ_OK, RootState::READ),
+        (Access::WRITE_OK, RootState::WRITE),
+        (Access::EXEC_OK, RootState::SEARCH),
+    ]
+    .into_iter()
+    .filter(|(access, _)| rustix::fs::accessat(directory, ".", *access, AtFlags::EACCESS).is_ok())
+    .fold(0, |granted, (_, bit)| granted | bit)
 }
 
 pub(crate) fn containment_from_escape_attempt(attempt: Result<OwnedFd, Errno>) -> bool {

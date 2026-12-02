@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use custos_core::{
     ActivityEvidence, AgentFamily, AgentLayout, CleanupPlan, CoverageGap, CoverageNote, DirectoryJob,
     FindingKind, HostFacts, LifecycleState, PlanExclusions, PreviewStatus, ProcessObservation, Revalidation,
-    ScanBudget, ScanSnapshot, VolumeReading,
+    RootState, ScanBudget, ScanSnapshot, VolumeReading,
 };
 use custos_platform::{MacPlatform, MacRoot};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform, scan};
@@ -439,6 +439,10 @@ fn root_symlink_is_followed_once() {
     assert_eq!(state.owner, metadata.uid());
     assert_eq!(state.group, metadata.gid());
     assert_eq!(
+        state.effective_access,
+        RootState::READ | RootState::WRITE | RootState::SEARCH
+    );
+    assert_eq!(
         MacPlatform::new().root_state(link.to_str().expect("utf8")),
         Some(state)
     );
@@ -630,4 +634,61 @@ fn entry_limit_reports_partial_coverage_accurately() {
     );
     assert!(complete.is_complete());
     assert_eq!(complete.visited_entries, 311);
+}
+
+struct ClearAcl<'a>(&'a Path);
+
+impl Drop for ClearAcl<'_> {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("/bin/chmod")
+            .arg("-N")
+            .arg(self.0)
+            .status();
+    }
+}
+
+fn chmod(arguments: &[&str], path: &Path) {
+    let status = std::process::Command::new("/bin/chmod")
+        .args(arguments)
+        .arg(path)
+        .status()
+        .expect("chmod");
+    assert!(status.success(), "chmod {arguments:?}");
+}
+
+#[test]
+fn an_acl_that_changes_access_to_the_root_changes_its_state() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    write(&folder.path().join("inside/file.txt"), "x");
+    let path = folder.path().to_str().expect("utf8");
+    let platform = MacPlatform::new();
+    let before = platform.root_state(path).expect("root state");
+    let user = std::process::Command::new("/usr/bin/id")
+        .arg("-un")
+        .output()
+        .expect("id");
+    let user = String::from_utf8(user.stdout).expect("utf8").trim().to_owned();
+    let _clear = ClearAcl(folder.path());
+    for (entry, remaining) in [
+        ("search", Some(0)),
+        ("list", None),
+        ("add_file", Some(RootState::READ | RootState::SEARCH)),
+    ] {
+        chmod(&["+a", &format!("user:{user} deny {entry}")], folder.path());
+        let now = platform.root_state(path);
+        assert_eq!(now.map(|state| state.effective_access), remaining, "deny {entry}");
+        if let Some(now) = now {
+            assert_eq!(
+                (now.identity, now.permissions, now.owner, now.group),
+                (before.identity, before.permissions, before.owner, before.group),
+                "deny {entry} changed more than the access"
+            );
+        }
+        chmod(&["-N"], folder.path());
+        assert_eq!(
+            platform.root_state(path),
+            Some(before),
+            "after removing deny {entry}"
+        );
+    }
 }

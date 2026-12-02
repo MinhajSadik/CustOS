@@ -19,6 +19,13 @@ pub struct RootState {
     pub permissions: u32,
     pub owner: u32,
     pub group: u32,
+    pub effective_access: u8,
+}
+
+impl RootState {
+    pub const READ: u8 = 0b100;
+    pub const WRITE: u8 = 0b010;
+    pub const SEARCH: u8 = 0b001;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

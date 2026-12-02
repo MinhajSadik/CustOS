@@ -135,7 +135,7 @@ impl PreviewStatus {
                 outdated = true;
                 reasons.push(Reason::new(
                     "freshness.root-permissions-changed",
-                    "The granted folder's permissions or owner changed after the scan, so what Custos can see inside it may be different. Scan again to update.",
+                    "The granted folder's permissions, access control list, or owner changed after the scan, so what Custos can see inside it may be different. Scan again to update.",
                 ));
             }
             (Some(_), None) => {
@@ -199,6 +199,7 @@ mod tests {
         permissions: 0o755,
         owner: 501,
         group: 20,
+        effective_access: RootState::READ | RootState::WRITE | RootState::SEARCH,
     };
 
     fn snapshot(kinds: &[FindingKind], gaps: Vec<CoverageGap>) -> ScanSnapshot {
@@ -319,6 +320,16 @@ mod tests {
             ..same_as_scan(&scanned)
         };
         let status = PreviewStatus::evaluate(Some((&scanned, 1)), 0, new_owner, 0);
+        assert!(status.has_reason("freshness.root-permissions-changed"));
+        let search_denied_by_acl = Revalidation {
+            root_state: Some(RootState {
+                effective_access: RootState::READ | RootState::WRITE,
+                ..ROOT
+            }),
+            ..same_as_scan(&scanned)
+        };
+        let status = PreviewStatus::evaluate(Some((&scanned, 1)), 0, search_denied_by_acl, 0);
+        assert_eq!(status.validity, PreviewValidity::Outdated);
         assert!(status.has_reason("freshness.root-permissions-changed"));
         let missing = Revalidation {
             root_state: None,
