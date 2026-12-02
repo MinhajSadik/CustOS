@@ -139,7 +139,12 @@ final class AppModel {
         guard let snapshot = snapshots[grant.id] else {
             return "\(folder): not scanned in this session"
         }
-        let coverage = snapshot.isComplete ? "complete" : "partial"
+        let coverage: String
+        if plans[grant.id]?.preview.validity == .outdated {
+            coverage = "outdated, scan again"
+        } else {
+            coverage = snapshot.isComplete ? "complete" : "partial"
+        }
         return "\(folder): visited \(snapshot.visitedEntries) entries, \(coverage)"
     }
 

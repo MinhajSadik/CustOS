@@ -364,6 +364,8 @@ final class AppModelRenderTests: XCTestCase {
         let locked = try XCTUnwrap(model.plans[grantID])
         XCTAssertEqual(locked.preview.validity, .outdated)
         XCTAssertTrue(locked.preview.problems.contains { $0.code == "freshness.root-permissions-changed" })
+        XCTAssertTrue(model.statusLine.hasSuffix("entries, outdated, scan again"), model.statusLine)
+        XCTAssertFalse(model.statusLine.contains("complete"), model.statusLine)
         let revision = model.view.previewRevision
         let bitmap = try render(model, section: .cleanup)
         XCTAssertGreaterThan(bitmap.pixelsWide, 0)
