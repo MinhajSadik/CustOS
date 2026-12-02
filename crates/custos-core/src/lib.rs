@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod capability;
 pub mod contract;
 pub mod coverage;
 pub mod finding;
@@ -11,6 +12,7 @@ pub mod rules;
 pub mod snapshot;
 mod text;
 
+pub use capability::{Capability, CapabilityStatus};
 pub use contract::*;
 pub use coverage::{CoverageGap, CoverageNote, HostFacts, ProcessObservation, VolumeReading};
 pub use finding::{Finding, FindingKind, LifecycleState, PlannedAction, Reason};

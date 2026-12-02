@@ -5,8 +5,8 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 
 use custos_core::{
-    AgentReducer, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, FileIdentity, FindingReducer,
-    HostFacts, PROGRESS_INTERVAL, ProcessObservation, RULE_VERSION, ScanBudget, ScanSnapshot,
+    AgentReducer, Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, FileIdentity,
+    FindingReducer, HostFacts, PROGRESS_INTERVAL, ProcessObservation, RULE_VERSION, ScanBudget, ScanSnapshot,
     TotalsAccumulator, VolumeReading, apply_activity,
 };
 
@@ -51,6 +51,9 @@ pub trait ScanPlatform: Sync {
     fn host(&self) -> HostFacts;
     fn now_ms(&self) -> i64;
     fn halted(&self) {}
+    fn capabilities(&self) -> Vec<Capability> {
+        vec![Capability::cleanup_actions()]
+    }
 }
 
 struct Coordinator<'a> {

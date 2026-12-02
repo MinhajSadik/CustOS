@@ -15,6 +15,7 @@ pub enum CoverageGap {
     Cancelled,
     ListingFailed { path: String, code: i32 },
     WorkerFailed { path: String },
+    ContainmentUnavailable,
 }
 
 fn display(path: &str) -> &str {
@@ -40,6 +41,7 @@ impl CoverageGap {
             Self::Cancelled => "cancelled",
             Self::ListingFailed { .. } => "listingFailed",
             Self::WorkerFailed { .. } => "workerFailed",
+            Self::ContainmentUnavailable => "containmentUnavailable",
         }
     }
 
@@ -56,7 +58,8 @@ impl CoverageGap {
             | Self::NotDirectory
             | Self::EntryBudget
             | Self::DepthBudget
-            | Self::Cancelled => None,
+            | Self::Cancelled
+            | Self::ContainmentUnavailable => None,
         }
     }
 
@@ -109,6 +112,7 @@ impl CoverageGap {
                 "Custos stopped listing {} because of an internal error. The result is partial.",
                 display(path)
             ),
+            Self::ContainmentUnavailable => "This Mac did not confirm that listing stays inside the granted folder, so Custos did not scan it.".to_owned(),
         }
     }
 }

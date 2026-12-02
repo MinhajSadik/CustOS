@@ -2,7 +2,9 @@ use std::ffi::CStr;
 use std::fs;
 use std::os::fd::{AsFd, OwnedFd};
 
-use custos_core::{CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, EntryKind, FileIdentity};
+use custos_core::{
+    Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, EntryKind, FileIdentity,
+};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
@@ -76,6 +78,9 @@ pub(crate) fn prepare_root(path: &str) -> Result<PreparedRoot<MacRoot>, Coverage
         });
     }
     let descriptor = open_canonical_root(&resolved)?;
+    if !escape_is_refused(&descriptor) {
+        return Err(CoverageGap::ContainmentUnavailable);
+    }
     let opened = rustix::fs::fstat(&descriptor).map_err(|errno| CoverageGap::RootUnavailable {
         code: errno.raw_os_error(),
     })?;
@@ -108,6 +113,45 @@ pub(crate) fn prepare_root(path: &str) -> Result<PreparedRoot<MacRoot>, Coverage
         },
         notes,
     })
+}
+
+pub(crate) fn containment_from_escape_attempt(attempt: Result<OwnedFd, Errno>) -> bool {
+    matches!(attempt, Err(errno) if errno.raw_os_error() == DARWIN_ENOTCAPABLE)
+}
+
+fn escape_is_refused(directory: &OwnedFd) -> bool {
+    containment_from_escape_attempt(rustix::fs::openat(
+        directory.as_fd(),
+        "..",
+        descent_open_flags(),
+        Mode::empty(),
+    ))
+}
+
+pub fn containment_capability() -> Capability {
+    let probe = std::env::temp_dir();
+    let refused = probe
+        .to_str()
+        .and_then(|path| {
+            rustix::fs::open(
+                path,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .ok()
+        })
+        .is_some_and(|directory| escape_is_refused(&directory));
+    if refused {
+        Capability::available(
+            "Symbolic-link containment",
+            "Folders are opened relative to the granted folder with O_NOFOLLOW_ANY and O_RESOLVE_BENEATH, and an escape attempt is refused.",
+        )
+    } else {
+        Capability::unavailable(
+            "Symbolic-link containment",
+            "This Mac did not refuse an escape from a folder, so Custos will not scan.",
+        )
+    }
 }
 
 fn open_job(root: &MacRoot, job: &DirectoryJob) -> Result<OwnedFd, CoverageGap> {
@@ -379,6 +423,24 @@ mod tests {
             followed.is_ok(),
             "the previous O_NOFOLLOW open would have followed the swapped ancestor"
         );
+    }
+
+    #[test]
+    fn containment_requires_the_kernel_to_refuse_an_escape() {
+        assert!(containment_from_escape_attempt(Err(Errno::from_raw_os_error(
+            DARWIN_ENOTCAPABLE
+        ))));
+        assert!(!containment_from_escape_attempt(Err(Errno::INVAL)));
+        assert!(!containment_from_escape_attempt(Err(Errno::ACCESS)));
+        let temp = tempfile::tempdir().expect("temp");
+        let opened =
+            rustix::fs::open(temp.path(), OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).expect("open");
+        assert!(!containment_from_escape_attempt(Ok(opened)));
+        assert_eq!(
+            containment_capability().status,
+            custos_core::CapabilityStatus::Available
+        );
+        assert!(prepare_root(temp.path().to_str().expect("utf8")).is_ok());
     }
 
     #[test]

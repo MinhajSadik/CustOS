@@ -42,6 +42,10 @@ final class BridgeTests: XCTestCase {
         XCTAssertTrue(build.planStatement.contains("does not change files"))
         let host = try CustosEngine.hostFacts()
         XCTAssertFalse(host.operatingSystemVersion.isEmpty)
+        let capabilities = try CustosEngine.capabilities()
+        XCTAssertEqual(capabilities.first { $0.name == "Symbolic-link containment" }?.status, .available)
+        XCTAssertEqual(capabilities.first { $0.name == "Cleanup actions" }?.status, .unavailable)
+        XCTAssertEqual(capabilities.first { $0.name == "Process names" }?.status, .available)
     }
 
     func testFullFlowThroughTheRustCore() throws {

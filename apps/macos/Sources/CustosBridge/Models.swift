@@ -245,6 +245,19 @@ public struct BuildInfo: Codable, Hashable, Sendable {
     public var planStatement: String
 }
 
+public enum CapabilityStatus: String, Codable, Hashable, Sendable {
+    case available
+    case unavailable
+}
+
+public struct Capability: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    public var status: CapabilityStatus
+    public var detail: String
+
+    public var id: String { name }
+}
+
 struct ErrorBody: Codable, Sendable {
     var status: String
     var message: String

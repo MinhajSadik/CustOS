@@ -235,6 +235,22 @@ struct SettingsPane: View {
                         }
                     }
                 }
+                GroupBox("Capabilities on this Mac") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if model.capabilities.isEmpty {
+                            Text("Capabilities could not be read.").foregroundStyle(.secondary)
+                        }
+                        ForEach(model.capabilities) { capability in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(capability.name): \(capability.status == .available ? "Available" : "Unavailable")")
+                                Text(capability.detail)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 GroupBox("About this build") {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Custos \(model.build?.productVersion ?? "unknown")")

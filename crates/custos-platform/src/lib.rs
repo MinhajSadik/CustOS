@@ -2,7 +2,10 @@
 mod macos;
 
 #[cfg(target_os = "macos")]
-pub use macos::{MacPlatform, MacRoot, host_facts, process_observation, volume_reading};
+pub use macos::{
+    MacPlatform, MacRoot, containment_capability, host_facts, platform_capabilities, process_observation,
+    volume_reading,
+};
 
 #[cfg(target_os = "macos")]
 pub type NativePlatform = MacPlatform;

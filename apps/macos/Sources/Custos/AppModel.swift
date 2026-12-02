@@ -59,6 +59,7 @@ final class AppModel {
     private(set) var requestError: String?
     let host: HostFacts?
     let build: BuildInfo?
+    let capabilities: [Capability]
 
     private let engine: CustosEngine?
     @ObservationIgnored private var openMainWindow: OpenWindowAction?
@@ -98,6 +99,7 @@ final class AppModel {
         self.terminationGrace = terminationGrace
         host = try? CustosEngine.hostFacts()
         build = try? CustosEngine.buildInfo()
+        capabilities = (try? CustosEngine.capabilities()) ?? []
         do {
             let engine = try CustosEngine(stateDirectory: stateDirectory)
             self.engine = engine

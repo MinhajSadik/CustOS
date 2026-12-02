@@ -184,6 +184,15 @@ pub extern "C" fn custos_host_facts_json() -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn custos_capabilities_json() -> *mut c_char {
+    catch_unwind(|| encode(&custos_platform::platform_capabilities()).ok())
+        .ok()
+        .flatten()
+        .map(into_c_string)
+        .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn custos_string_free(value: *mut c_char) {
     if !value.is_null() {
         drop(unsafe { CString::from_raw(value) });

@@ -61,6 +61,21 @@ fn reports_version_build_info_and_host_facts() {
     assert_eq!(info["mutationEnabled"], false);
     assert_eq!(info["ruleVersion"], "custos.rules.v1");
     assert_eq!(info["maximumDirectoryWorkers"], 2);
+    let capabilities = take(custos_capabilities_json());
+    let names: Vec<&str> = capabilities
+        .as_array()
+        .expect("array")
+        .iter()
+        .filter_map(|item| item["name"].as_str())
+        .collect();
+    assert!(names.contains(&"Symbolic-link containment"));
+    let cleanup = capabilities
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|item| item["name"] == "Cleanup actions")
+        .expect("cleanup");
+    assert_eq!(cleanup["status"], "unavailable");
     let host = take(custos_host_facts_json());
     assert!(
         host["operatingSystemVersion"]

@@ -23,6 +23,8 @@ char *custos_build_info_json(void);
 
 char *custos_host_facts_json(void);
 
+char *custos_capabilities_json(void);
+
 void custos_string_free(char *value);
 
 enum CustosStatus custos_session_open(const char *state_directory,

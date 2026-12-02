@@ -76,6 +76,10 @@ public final class CustosEngine: @unchecked Sendable {
         try decode(BuildInfo.self, takeString(custos_build_info_json()))
     }
 
+    public static func capabilities() throws -> [Capability] {
+        try decode([Capability].self, takeString(custos_capabilities_json()))
+    }
+
     public static func hostFacts() throws -> HostFacts {
         try decode(HostFacts.self, takeString(custos_host_facts_json()))
     }
