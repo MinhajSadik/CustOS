@@ -171,7 +171,7 @@ fn place_reason(place: ProtectedPlace) -> Reason {
     match place {
         ProtectedPlace::GitLinkFile => Reason::new(
             "protected.git-worktree",
-            "A .git file marks a linked Git worktree or a submodule checkout. The folder that holds it is a working tree and stays protected. Contents were not read.",
+            "A .git file marks a linked Git worktree or a submodule checkout. This marker stays protected. Other items in that folder get their own findings, and none can be cleaned up in this build. Contents were not read.",
         ),
         ProtectedPlace::TimeMachineStore => Reason::new(
             "protected.backup.time-machine",
@@ -195,7 +195,7 @@ fn place_reason(place: ProtectedPlace) -> Reason {
         ),
         ProtectedPlace::DropboxRecord => Reason::new(
             "protected.sync-root.dropbox",
-            "Dropbox keeps records about a Dropbox folder or shared folder here, so the folder that holds it is synced by Dropbox. Dropbox advises against deleting these records. It stays protected.",
+            "Dropbox keeps records about a Dropbox folder or shared folder here, so the folder that holds it is probably synced by Dropbox. Dropbox advises against deleting these records, and they stay protected. Other items in that folder get their own findings, and none can be cleaned up in this build.",
         ),
         ProtectedPlace::DropboxCache => Reason::new(
             "protected.sync-root.dropbox",
