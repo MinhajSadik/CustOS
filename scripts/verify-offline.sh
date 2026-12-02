@@ -69,7 +69,7 @@ killed() {
     sandbox-exec -p "$attempt_profile" "$@" > /dev/null 2>&1
     [ "$?" -eq 137 ]
 }
-if killed /usr/bin/nc -z -w 1 127.0.0.1 9 && killed /usr/bin/python3 -I -c 'import socket; socket.getaddrinfo("custos-offline-check.invalid", 80)'; then
+if killed /usr/bin/nc -z -w 1 127.0.0.1 9 && killed /usr/bin/nc -z -w 1 custos-offline-check.invalid 80; then
     echo "ok   the attempt-detection profile kills a process on its first IP connection or DNS lookup"
     if [ -n "$tree" ]; then
         attempt_status=0

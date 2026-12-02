@@ -19,7 +19,11 @@ mkdir -p "$sandbox/home" "$sandbox/state"
 before="$(fingerprint)"
 status=0
 trap ':' INT
-env HOME="$sandbox/home" CFFIXED_USER_HOME="$sandbox/home" CUSTOS_STATE_DIR="$sandbox/state" CUSTOS_TEST_ISOLATION=1 "$@" || status=$?
+if [ "${CUSTOS_KEEP_HOME:-0}" = "1" ]; then
+    env CUSTOS_STATE_DIR="$sandbox/state" CUSTOS_TEST_ISOLATION=1 "$@" || status=$?
+else
+    env HOME="$sandbox/home" CFFIXED_USER_HOME="$sandbox/home" CUSTOS_STATE_DIR="$sandbox/state" CUSTOS_TEST_ISOLATION=1 "$@" || status=$?
+fi
 after="$(fingerprint)"
 if [ "$before" != "$after" ]; then
     echo "isolated-run: the real Custos settings folder changed during the run" >&2

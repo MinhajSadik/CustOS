@@ -26,7 +26,11 @@ killed() {
     sandbox-exec -p "$profile" "$@" > /dev/null 2>&1
     [ "$?" -eq 137 ]
 }
-if killed /usr/bin/nc -z -w 1 127.0.0.1 9 2>/dev/null && killed /usr/bin/python3 -I -c 'import socket; socket.getaddrinfo("custos-offline-check.invalid", 80)' 2>/dev/null; then
+if pgrep -x Custos > /dev/null; then
+    echo "Custos is already running. Quit it from its menu bar icon, then run this check again." >&2
+    exit 1
+fi
+if killed /usr/bin/nc -z -w 1 127.0.0.1 9 2>/dev/null && killed /usr/bin/nc -z -w 1 custos-offline-check.invalid 80 2>/dev/null; then
     controls=killed
 else
     controls=survived
@@ -35,13 +39,17 @@ cat <<EOF
 Custos owner check
 
 Custos starts with empty settings in $check/state.
-Your real Custos settings are not used, and the run fails if they change.
+Your real Custos settings folder is not used, and the run fails if it
+changes. macOS can still save the window position and the last folder
+shown in the picker in Custos's own preferences, as on any launch.
 Custos runs under a sandbox profile that kills it with status 137 on its
 first IP connection, IP bind, or DNS lookup. The folder picker runs in a
 separate system process, which the profile does not cover.
 
 The Custos window can open behind this Terminal window. If you do not
-see it, click the Custos icon in the Dock.
+see it, click the drive icon in the menu bar, then Open Custos. Do not
+open Custos from the Dock, Finder, or Spotlight during the check: that
+starts a second Custos that uses your real settings.
 
 Finish with step 9, Quit Custos from the menu bar icon. Ctrl-C stops the
 check early: the evidence is still printed, but the remaining steps count
@@ -81,7 +89,7 @@ EOF
 started="$(date '+%Y-%m-%d %H:%M:%S')"
 app_status=0
 trap ':' INT
-"$root/scripts/isolated-run.sh" env CUSTOS_STATE_DIR="$check/state" sandbox-exec -p "$profile" "$app" > "$check/app.log" 2>&1 || app_status=$?
+CUSTOS_KEEP_HOME=1 "$root/scripts/isolated-run.sh" env CUSTOS_STATE_DIR="$check/state" sandbox-exec -p "$profile" "$app" > "$check/app.log" 2>&1 || app_status=$?
 chmod 700 "$check/locked"
 status=0
 report() {
