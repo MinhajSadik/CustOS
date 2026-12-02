@@ -1,0 +1,9 @@
+pub const MUTATION_ENABLED: bool = false;
+pub const RULE_VERSION: &str = "custos.rules.v1";
+pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const MAXIMUM_DIRECTORY_WORKERS: usize = 2;
+pub const MAXIMUM_CATALOG_ENTRIES: usize = 100_000;
+pub const MAXIMUM_SCAN_DEPTH: u32 = 256;
+pub const DEFAULT_SCAN_DEPTH: u32 = 64;
+pub const ACTIVITY_CAPACITY: usize = 100;
+pub const PROGRESS_INTERVAL: u64 = 500;

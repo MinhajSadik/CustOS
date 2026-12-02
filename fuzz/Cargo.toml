@@ -1,0 +1,45 @@
+[package]
+name = "custos-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+custos-core = { path = "../crates/custos-core" }
+custos-store = { path = "../crates/custos-store" }
+custos-session = { path = "../crates/custos-session" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "rules"
+path = "fuzz_targets/rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reducers"
+path = "fuzz_targets/reducers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "legacy_settings"
+path = "fuzz_targets/legacy_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "grant_path"
+path = "fuzz_targets/grant_path.rs"
+test = false
+doc = false
+bench = false

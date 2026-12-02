@@ -1,0 +1,26 @@
+[package]
+name = "custos-cli"
+description = "Read-only command-line front end to the Custos core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "custos"
+path = "src/main.rs"
+
+[dependencies]
+custos-core.workspace = true
+custos-scan.workspace = true
+custos-platform.workspace = true
+custos-session.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

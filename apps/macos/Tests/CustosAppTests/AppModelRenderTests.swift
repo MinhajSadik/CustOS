@@ -1,0 +1,194 @@
+import AppKit
+import CustosBridge
+import SwiftUI
+import XCTest
+
+@testable import Custos
+
+@MainActor
+final class AppModelRenderTests: XCTestCase {
+    private var cleanup: [URL] = []
+
+    override func tearDown() async throws {
+        for url in cleanup {
+            try? FileManager.default.removeItem(at: url)
+        }
+        cleanup.removeAll()
+        try await super.tearDown()
+    }
+
+    private func makeTemp() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("custos-app-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        cleanup.append(url)
+        return url
+    }
+
+    private func write(_ contents: String, _ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(contents.utf8).write(to: url)
+    }
+
+    private func render(_ model: AppModel, section: AppSection) throws -> NSBitmapImageRep {
+        model.section = section
+        let hosting = NSHostingView(rootView: RootView(model: model))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .aqua)
+        hosting.sizingOptions = []
+        hosting.frame = NSRect(x: 0, y: 0, width: 1100, height: 720)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        hosting.layoutSubtreeIfNeeded()
+        let bounds = hosting.bounds
+        let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: bounds))
+        hosting.cacheDisplay(in: bounds, to: bitmap)
+        if let directory = ProcessInfo.processInfo.environment["CUSTOS_RENDER_DIR"], directory.hasPrefix("/") {
+            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(section.rawValue).png"))
+        }
+        return bitmap
+    }
+
+    private func largeTree() throws -> URL {
+        let tree = try makeTemp()
+        for directory in 0..<30 {
+            let folder = tree.appendingPathComponent("d\(directory)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for file in 0..<500 {
+                FileManager.default.createFile(atPath: folder.appendingPathComponent("f\(file)").path, contents: nil)
+            }
+        }
+        return tree
+    }
+
+    func testQuittingDuringAScanCancelsItAndWaitsForTheWorkers() async throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        let tree = try largeTree()
+        model.addGrant(path: tree.path)
+        model.scanSelected()
+        XCTAssertTrue(model.isScanning)
+        XCTAssertNotNil(model.view.scanningGrantId)
+        let finished = expectation(description: "termination reply")
+        let started = Date()
+        let waiting = model.prepareForTermination { finished.fulfill() }
+        XCTAssertTrue(waiting)
+        XCTAssertFalse(model.isScanning)
+        XCTAssertNil(model.view.scanningGrantId)
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertLessThan(Date().timeIntervalSince(started), AppModel.terminationGraceSeconds - 0.5)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(model.selectedSnapshot)
+        XCTAssertTrue(model.activity.contains { $0.summary == "Scan cancelled before a new result was kept." })
+        model.scanSelected()
+        XCTAssertFalse(model.isScanning)
+    }
+
+    func testQuittingRightAfterCancelStillWaitsForTheCancelledScan() async throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        model.addGrant(path: try largeTree().path)
+        model.scanSelected()
+        model.cancelScan()
+        XCTAssertFalse(model.isScanning)
+        XCTAssertEqual(model.outstandingScanJobs, 1)
+        let finished = expectation(description: "termination reply")
+        let started = Date()
+        XCTAssertTrue(model.prepareForTermination { finished.fulfill() })
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertLessThan(Date().timeIntervalSince(started), AppModel.terminationGraceSeconds - 0.5)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.outstandingScanJobs, 0)
+        XCTAssertNil(model.selectedSnapshot)
+    }
+
+    func testQuittingWhileIdleTerminatesImmediately() throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        XCTAssertFalse(model.prepareForTermination { XCTFail("an idle app must not wait") })
+        XCTAssertTrue(model.isTerminating)
+    }
+
+    func testStatusLineFollowsTheSharedScanLifecycle() async throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        XCTAssertEqual(model.statusLine, "No folder granted")
+        let tree = try makeTemp()
+        try write("x", tree.appendingPathComponent("a"))
+        model.addGrant(path: tree.path)
+        let name = tree.lastPathComponent
+        XCTAssertEqual(model.statusLine, "\(name): not scanned in this session")
+        model.scanSelected()
+        XCTAssertTrue(model.statusLine.hasPrefix("Scanning \(name): visited"))
+        for _ in 0..<500 where model.selectedSnapshot == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.statusLine, "\(name): visited 2 entries, complete")
+    }
+
+    func testModelScansThroughTheRustCoreAndEveryPaneRenders() async throws {
+        let state = try makeTemp()
+        let tree = try makeTemp()
+        try write("{}", tree.appendingPathComponent(".claude/settings.json"))
+        try write("", tree.appendingPathComponent(".claude/projects/demo/session.jsonl"))
+        try write("x", tree.appendingPathComponent("node_modules/pkg/index.js"))
+        try write("x", tree.appendingPathComponent(".env"))
+        try write("x", tree.appendingPathComponent(".git/HEAD"))
+        try write("hello", tree.appendingPathComponent("src/main.rs"))
+        let model = AppModel(stateDirectory: state)
+        XCTAssertTrue(model.isAvailable)
+        XCTAssertNil(model.blockingError)
+        model.addGrant(path: tree.path)
+        XCTAssertEqual(model.grants.count, 1)
+        XCTAssertEqual(model.selectedGrantID, model.grants.first?.id)
+        model.scanSelected()
+        XCTAssertTrue(model.isScanning)
+        for _ in 0..<500 where model.selectedSnapshot == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let snapshot = try XCTUnwrap(model.selectedSnapshot)
+        XCTAssertFalse(model.isScanning)
+        XCTAssertTrue(snapshot.isComplete)
+        XCTAssertEqual(snapshot.agents.first?.family, .claudeCode)
+        let grantID = try XCTUnwrap(model.selectedGrantID)
+        let plan = try XCTUnwrap(model.plan(for: grantID))
+        XCTAssertEqual(plan.executableCount, 0)
+        let cache = try XCTUnwrap(plan.findings.first { $0.relativePath == "node_modules" })
+        model.exclude(finding: cache, grantID: grantID)
+        XCTAssertEqual(model.plan(for: grantID)?.excludedCount, 1)
+        XCTAssertEqual(model.activity.first?.kind, "scanFinished")
+        for section in AppSection.allCases {
+            let bitmap = try render(model, section: section)
+            XCTAssertEqual(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0, true, section.rawValue)
+        }
+        let exclusion = try XCTUnwrap(model.exclusions(for: grantID).first)
+        model.removeExclusion(exclusion)
+        model.revoke(id: grantID)
+        XCTAssertTrue(model.grants.isEmpty)
+        XCTAssertNil(model.selectedSnapshot)
+    }
+
+    func testCancellingFromTheModelLeavesNoResult() async throws {
+        let state = try makeTemp()
+        let tree = try makeTemp()
+        for directory in 0..<30 {
+            let folder = tree.appendingPathComponent("d\(directory)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for file in 0..<500 {
+                FileManager.default.createFile(atPath: folder.appendingPathComponent("f\(file)").path, contents: nil)
+            }
+        }
+        let model = AppModel(stateDirectory: state)
+        model.addGrant(path: tree.path)
+        model.scanSelected()
+        model.cancelScan()
+        XCTAssertFalse(model.isScanning)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertNil(model.selectedSnapshot)
+        XCTAssertFalse(model.isScanning)
+        XCTAssertTrue(model.activity.contains { $0.summary == "Scan cancelled before a new result was kept." })
+    }
+}

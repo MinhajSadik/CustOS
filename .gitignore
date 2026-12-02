@@ -1,5 +1,11 @@
 .build/
 .swiftpm/
 build/
+target/
+apps/macos/Frameworks/
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/coverage/
 .DS_Store
 *.xcuserstate

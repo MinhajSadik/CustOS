@@ -1,0 +1,850 @@
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+
+use crate::legacy::{LegacyError, parse_legacy};
+use crate::state::{ActivityEvent, Exclusion, Grant, PersistedState};
+
+pub const STORE_SCHEMA_VERSION: i64 = 1;
+pub const APPLICATION_ID: i64 = 0x4375_7374;
+pub const DATABASE_NAME: &str = "custos.sqlite3";
+pub const LEGACY_STATE_NAME: &str = "state.json";
+const LEGACY_MAXIMUM_BYTES: u64 = 16 * 1024 * 1024;
+
+const SCHEMA: &str = "
+CREATE TABLE grants (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    created_at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TABLE exclusions (
+    id INTEGER PRIMARY KEY,
+    grant_id INTEGER NOT NULL REFERENCES grants(id) ON DELETE CASCADE,
+    relative_path TEXT NOT NULL,
+    UNIQUE (grant_id, relative_path)
+) STRICT;
+CREATE TABLE activity (
+    id INTEGER PRIMARY KEY,
+    at_ms INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    root_path TEXT NOT NULL,
+    summary TEXT NOT NULL
+) STRICT;
+CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) STRICT;
+";
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("settings database error: {0}")]
+    Database(#[from] rusqlite::Error),
+}
+
+#[derive(Debug)]
+pub enum OpenOutcome {
+    Ready {
+        store: Box<Store>,
+        state: PersistedState,
+        notice: Option<String>,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+#[derive(Debug)]
+pub struct Store {
+    connection: Connection,
+    database_path: PathBuf,
+}
+
+enum LegacyImport {
+    Absent,
+    Imported {
+        grants: usize,
+        exclusions: usize,
+        activity: usize,
+        dropped: usize,
+    },
+    Skipped(String),
+}
+
+fn system_code(error: &std::io::Error) -> i32 {
+    error.raw_os_error().unwrap_or(0)
+}
+
+fn prepare_directory(directory: &Path) -> Result<PathBuf, String> {
+    match fs::symlink_metadata(directory) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err("The settings folder is a symbolic link. Custos will not follow it.".to_owned());
+        }
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err("The settings location is not a folder. It was left unchanged.".to_owned());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(directory)
+                .map_err(|error| {
+                    format!(
+                        "Custos could not create its settings folder (system code {}).",
+                        system_code(&error)
+                    )
+                })?;
+        }
+        Err(error) => {
+            return Err(format!(
+                "Custos could not check its settings folder (system code {}).",
+                system_code(&error)
+            ));
+        }
+    }
+    let metadata = fs::symlink_metadata(directory).map_err(|error| {
+        format!(
+            "Custos could not check its settings folder (system code {}).",
+            system_code(&error)
+        )
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("The settings folder changed while Custos was opening it.".to_owned());
+    }
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).map_err(|error| {
+        format!(
+            "Custos could not restrict its settings folder (system code {}).",
+            system_code(&error)
+        )
+    })?;
+    fs::canonicalize(directory).map_err(|error| {
+        format!(
+            "Custos could not resolve its settings folder (system code {}).",
+            system_code(&error)
+        )
+    })
+}
+
+fn prepare_database_file(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err("The settings database is a symbolic link. Custos will not follow it.".to_owned())
+        }
+        Ok(metadata) if !metadata.is_file() => {
+            Err("The settings database is not a regular file. It was left unchanged.".to_owned())
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+                .map_err(|error| {
+                    format!(
+                        "Custos could not create its settings database (system code {}).",
+                        system_code(&error)
+                    )
+                })?;
+            Ok(())
+        }
+        Err(error) => Err(format!(
+            "Custos could not check its settings database (system code {}).",
+            system_code(&error)
+        )),
+    }
+}
+
+fn read_legacy(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let listed = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "it could not be checked (system code {})",
+                system_code(&error)
+            ));
+        }
+    };
+    if listed.file_type().is_symlink() {
+        return Err("it is a symbolic link".to_owned());
+    }
+    if !listed.is_file() {
+        return Err("it is not a regular file".to_owned());
+    }
+    if listed.len() > LEGACY_MAXIMUM_BYTES {
+        return Err("it is larger than 16 MiB".to_owned());
+    }
+    let mut file = File::open(path)
+        .map_err(|error| format!("it could not be opened (system code {})", system_code(&error)))?;
+    let opened = file
+        .metadata()
+        .map_err(|error| format!("it could not be checked (system code {})", system_code(&error)))?;
+    if opened.dev() != listed.dev() || opened.ino() != listed.ino() {
+        return Err("it changed while Custos was reading it".to_owned());
+    }
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(LEGACY_MAXIMUM_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("it could not be read (system code {})", system_code(&error)))?;
+    if bytes.len() as u64 > LEGACY_MAXIMUM_BYTES {
+        return Err("it is larger than 16 MiB".to_owned());
+    }
+    Ok(Some(bytes))
+}
+
+const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+const HEADER_LENGTH: usize = 100;
+const USER_VERSION_OFFSET: usize = 60;
+const APPLICATION_ID_OFFSET: usize = 68;
+
+fn header_word(header: &[u8], offset: usize) -> Option<i64> {
+    let bytes: [u8; 4] = header.get(offset..offset + 4)?.try_into().ok()?;
+    Some(i64::from(i32::from_be_bytes(bytes)))
+}
+
+fn identify_before_writing(path: &Path) -> Result<(), String> {
+    let unreadable = || "The settings database could not be read. It was left unchanged.".to_owned();
+    let mut file = File::open(path).map_err(|_| unreadable())?;
+    let mut header = Vec::with_capacity(HEADER_LENGTH);
+    file.by_ref()
+        .take(HEADER_LENGTH as u64)
+        .read_to_end(&mut header)
+        .map_err(|_| unreadable())?;
+    if header.is_empty() {
+        return Ok(());
+    }
+    if header.len() < HEADER_LENGTH || !header.starts_with(SQLITE_HEADER_MAGIC) {
+        return Err(unreadable());
+    }
+    let application_id = header_word(&header, APPLICATION_ID_OFFSET).ok_or_else(unreadable)?;
+    let user_version = header_word(&header, USER_VERSION_OFFSET).ok_or_else(unreadable)?;
+    if application_id == APPLICATION_ID {
+        if user_version > STORE_SCHEMA_VERSION {
+            return Err(format!(
+                "Settings were written with schema {user_version}, which this version does not understand. They were left unchanged."
+            ));
+        }
+        return Ok(());
+    }
+    if application_id != 0 {
+        return Err("The settings database was not written by Custos. It was left unchanged.".to_owned());
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_EXRESCODE;
+    let probe = Connection::open_with_flags(path, flags).map_err(|_| unreadable())?;
+    let tables: i64 = probe
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
+        .map_err(|_| unreadable())?;
+    let probed_version: i64 = probe
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|_| unreadable())?;
+    drop(probe);
+    if tables == 0 && probed_version == 0 {
+        Ok(())
+    } else {
+        Err("The settings database was not written by Custos. It was left unchanged.".to_owned())
+    }
+}
+
+fn configure(connection: &Connection) -> rusqlite::Result<()> {
+    connection.busy_timeout(Duration::from_secs(2))?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    connection.pragma_update(None, "secure_delete", true)?;
+    connection.pragma_update(None, "synchronous", "FULL")?;
+    connection.pragma_update(None, "fullfsync", true)?;
+    Ok(())
+}
+
+fn write_state(connection: &Connection, state: &PersistedState) -> rusqlite::Result<()> {
+    connection.execute("DELETE FROM exclusions", [])?;
+    connection.execute("DELETE FROM activity", [])?;
+    connection.execute("DELETE FROM grants", [])?;
+    {
+        let mut insert =
+            connection.prepare("INSERT INTO grants (id, path, created_at_ms) VALUES (?1, ?2, ?3)")?;
+        for grant in &state.grants {
+            insert.execute(params![grant.id, grant.path, grant.created_at_ms])?;
+        }
+    }
+    {
+        let mut insert =
+            connection.prepare("INSERT INTO exclusions (id, grant_id, relative_path) VALUES (?1, ?2, ?3)")?;
+        for exclusion in &state.exclusions {
+            insert.execute(params![exclusion.id, exclusion.grant_id, exclusion.relative_path])?;
+        }
+    }
+    {
+        let mut insert = connection.prepare(
+            "INSERT INTO activity (id, at_ms, kind, root_path, summary) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for event in &state.activity {
+            insert.execute(params![
+                event.id,
+                event.at_ms,
+                event.kind,
+                event.root_path,
+                event.summary
+            ])?;
+        }
+    }
+    set_meta(connection, "next_id", &state.next_id.to_string())
+}
+
+fn set_meta(connection: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+fn load_state(connection: &Connection) -> rusqlite::Result<PersistedState> {
+    let grants = connection
+        .prepare("SELECT id, path, created_at_ms FROM grants ORDER BY id")?
+        .query_map([], |row| {
+            Ok(Grant {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                created_at_ms: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let exclusions = connection
+        .prepare("SELECT id, grant_id, relative_path FROM exclusions ORDER BY id")?
+        .query_map([], |row| {
+            Ok(Exclusion {
+                id: row.get(0)?,
+                grant_id: row.get(1)?,
+                relative_path: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let activity = connection
+        .prepare("SELECT id, at_ms, kind, root_path, summary FROM activity ORDER BY id")?
+        .query_map([], |row| {
+            Ok(ActivityEvent {
+                id: row.get(0)?,
+                at_ms: row.get(1)?,
+                kind: row.get(2)?,
+                root_path: row.get(3)?,
+                summary: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let stored_next: Option<String> = connection
+        .query_row("SELECT value FROM meta WHERE key = 'next_id'", [], |row| {
+            row.get(0)
+        })
+        .ok();
+    let highest = grants
+        .iter()
+        .map(|grant| grant.id)
+        .chain(exclusions.iter().map(|exclusion| exclusion.id))
+        .chain(activity.iter().map(|event| event.id))
+        .max()
+        .unwrap_or(0);
+    let next_id = stored_next
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(1)
+        .max(highest.saturating_add(1));
+    Ok(PersistedState {
+        grants,
+        exclusions,
+        activity,
+        next_id,
+    })
+}
+
+fn import_notice(import: &LegacyImport) -> Option<(String, &'static str)> {
+    match import {
+        LegacyImport::Absent => None,
+        LegacyImport::Imported {
+            grants,
+            exclusions,
+            activity,
+            dropped,
+        } => {
+            let mut text = format!(
+                "Custos imported {grants} granted folders, {exclusions} exclusions, and {activity} activity notes from the version 0.1 settings file (state.json). That file was left unchanged."
+            );
+            if *dropped > 0 {
+                text.push_str(&format!(" {dropped} entries that referred to missing folders or exceeded the history limit were not imported."));
+            }
+            Some((text, "settingsImported"))
+        }
+        LegacyImport::Skipped(reason) => Some((
+            format!(
+                "The version 0.1 settings file (state.json) was not imported because {reason}. It was left unchanged."
+            ),
+            "settingsImportSkipped",
+        )),
+    }
+}
+
+impl Store {
+    pub fn open(directory: &Path, now_ms: i64) -> OpenOutcome {
+        match Self::open_checked(directory, now_ms) {
+            Ok((store, state, notice)) => OpenOutcome::Ready {
+                store: Box::new(store),
+                state,
+                notice,
+            },
+            Err(reason) => OpenOutcome::Unavailable { reason },
+        }
+    }
+
+    pub fn database_path(&self) -> &Path {
+        &self.database_path
+    }
+
+    fn open_checked(
+        directory: &Path,
+        now_ms: i64,
+    ) -> Result<(Store, PersistedState, Option<String>), String> {
+        let directory = prepare_directory(directory)?;
+        let database_path = directory.join(DATABASE_NAME);
+        prepare_database_file(&database_path)?;
+        let unreadable = || "The settings database could not be read. It was left unchanged.".to_owned();
+        identify_before_writing(&database_path)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_EXRESCODE;
+        let mut connection = Connection::open_with_flags(&database_path, flags)
+            .map_err(|_| "The settings database could not be opened. It was left unchanged.".to_owned())?;
+        configure(&connection).map_err(|_| unreadable())?;
+        let application_id: i64 = connection
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .map_err(|_| unreadable())?;
+        let user_version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|_| unreadable())?;
+        let tables: i64 = connection
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
+            .map_err(|_| unreadable())?;
+        let mut notice = None;
+        if application_id == 0 && user_version == 0 && tables == 0 {
+            let import = match read_legacy(&directory.join(LEGACY_STATE_NAME)) {
+                Ok(None) => (LegacyImport::Absent, PersistedState::default()),
+                Ok(Some(bytes)) => match parse_legacy(&bytes) {
+                    Ok(legacy) => (
+                        LegacyImport::Imported {
+                            grants: legacy.state.grants.len(),
+                            exclusions: legacy.state.exclusions.len(),
+                            activity: legacy.state.activity.len(),
+                            dropped: legacy.dropped_exclusions + legacy.dropped_activity,
+                        },
+                        legacy.state,
+                    ),
+                    Err(
+                        error @ (LegacyError::UnsupportedSchema(_)
+                        | LegacyError::Malformed
+                        | LegacyError::BadDate),
+                    ) => (
+                        LegacyImport::Skipped(error.to_string()),
+                        PersistedState::default(),
+                    ),
+                },
+                Err(reason) => (LegacyImport::Skipped(reason), PersistedState::default()),
+            };
+            let (import, mut initial) = import;
+            let message = import_notice(&import);
+            if let Some((text, kind)) = &message {
+                initial.record_activity(now_ms, kind, "", text);
+            }
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Exclusive)
+                .map_err(|_| unreadable())?;
+            let initialised = transaction
+                .execute_batch(SCHEMA)
+                .and_then(|()| transaction.pragma_update(None, "application_id", APPLICATION_ID))
+                .and_then(|()| transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION))
+                .and_then(|()| write_state(&transaction, &initial))
+                .and_then(|()| {
+                    let record = match &import {
+                        LegacyImport::Absent => "absent".to_owned(),
+                        LegacyImport::Imported { grants, exclusions, activity, dropped } => format!(
+                            "imported grants={grants} exclusions={exclusions} activity={activity} dropped={dropped}"
+                        ),
+                        LegacyImport::Skipped(reason) => format!("skipped: {reason}"),
+                    };
+                    set_meta(&transaction, "legacy_import", &record)
+                })
+                .and_then(|()| transaction.commit());
+            initialised.map_err(|_| {
+                "Custos could not initialise its settings database. It was left unchanged.".to_owned()
+            })?;
+            notice = message.map(|(text, _)| text);
+        } else if application_id != APPLICATION_ID {
+            return Err("The settings database was not written by Custos. It was left unchanged.".to_owned());
+        } else if user_version > STORE_SCHEMA_VERSION {
+            return Err(format!(
+                "Settings were written with schema {user_version}, which this version does not understand. They were left unchanged."
+            ));
+        } else if user_version < 1 {
+            return Err("The settings database is incomplete. It was left unchanged.".to_owned());
+        }
+        let state = load_state(&connection).map_err(|_| unreadable())?;
+        fs::set_permissions(&database_path, fs::Permissions::from_mode(0o600)).map_err(|error| {
+            format!(
+                "Custos could not restrict its settings database (system code {}).",
+                system_code(&error)
+            )
+        })?;
+        Ok((
+            Store {
+                connection,
+                database_path,
+            },
+            state,
+            notice,
+        ))
+    }
+
+    pub fn save(&mut self, state: &PersistedState) -> Result<(), StoreError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        write_state(&transaction, state)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.connection
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    fn ready(directory: &Path) -> (Store, PersistedState, Option<String>) {
+        match Store::open(directory, 1_700_000_000_000) {
+            OpenOutcome::Ready { store, state, notice } => (*store, state, notice),
+            OpenOutcome::Unavailable { reason } => panic!("unexpected refusal: {reason}"),
+        }
+    }
+
+    fn refused(directory: &Path) -> String {
+        match Store::open(directory, 0) {
+            OpenOutcome::Ready { .. } => panic!("expected a refusal"),
+            OpenOutcome::Unavailable { reason } => reason,
+        }
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).expect("metadata").permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn settings_permissions_schema_and_symlink_refusal() {
+        let temp = tempfile::tempdir().expect("temp");
+        let directory = temp.path().join("Custos");
+        let (mut store, mut state, notice) = ready(&directory);
+        assert!(notice.is_none());
+        assert!(state.grants.is_empty());
+        let id = state.allocate_id();
+        state.grants.push(Grant {
+            id,
+            path: "/tmp/example".to_owned(),
+            created_at_ms: 1_700_000_000_000,
+        });
+        store.save(&state).expect("save");
+        drop(store);
+        let (_, reloaded, _) = ready(&directory);
+        assert_eq!(reloaded.grants, state.grants);
+        assert!(reloaded.next_id() > id);
+        assert_eq!(mode(&directory.join(DATABASE_NAME)), 0o600);
+        assert_eq!(mode(&directory), 0o700);
+
+        let connection = Connection::open(directory.join(DATABASE_NAME)).expect("raw open");
+        connection
+            .pragma_update(None, "user_version", 2)
+            .expect("bump schema");
+        drop(connection);
+        let before = fs::read(directory.join(DATABASE_NAME)).expect("read");
+        let reason = refused(&directory);
+        assert!(reason.contains("schema 2"), "{reason}");
+        assert_eq!(fs::read(directory.join(DATABASE_NAME)).expect("read"), before);
+
+        let other = temp.path().join("Other");
+        fs::create_dir(&other).expect("mkdir");
+        let elsewhere = other.join("elsewhere.sqlite3");
+        fs::write(&elsewhere, b"keep").expect("write");
+        symlink(&elsewhere, other.join(DATABASE_NAME)).expect("symlink");
+        let reason = refused(&other);
+        assert!(reason.contains("symbolic link"), "{reason}");
+        assert_eq!(fs::read(&elsewhere).expect("read"), b"keep");
+
+        let linked = temp.path().join("LinkedFolder");
+        symlink(&other, &linked).expect("folder symlink");
+        assert!(refused(&linked).contains("settings folder is a symbolic link"));
+    }
+
+    #[test]
+    fn unreadable_or_foreign_databases_are_left_unchanged() {
+        let temp = tempfile::tempdir().expect("temp");
+        fs::write(
+            temp.path().join(DATABASE_NAME),
+            b"not a database at all, just bytes that must survive",
+        )
+        .expect("write");
+        let before = fs::read(temp.path().join(DATABASE_NAME)).expect("read");
+        let reason = refused(temp.path());
+        assert!(reason.contains("could not be read"), "{reason}");
+        assert_eq!(fs::read(temp.path().join(DATABASE_NAME)).expect("read"), before);
+
+        let foreign = temp.path().join("foreign");
+        fs::create_dir(&foreign).expect("mkdir");
+        let connection = Connection::open(foreign.join(DATABASE_NAME)).expect("open");
+        connection
+            .execute_batch("CREATE TABLE other (x INTEGER); INSERT INTO other VALUES (1);")
+            .expect("create");
+        drop(connection);
+        let reason = refused(&foreign);
+        assert!(reason.contains("not written by Custos"), "{reason}");
+    }
+
+    #[test]
+    fn foreign_database_with_a_hot_journal_is_not_touched() {
+        let temp = tempfile::tempdir().expect("temp");
+        let source = temp.path().join("source");
+        fs::create_dir(&source).expect("mkdir");
+        let original = source.join(DATABASE_NAME);
+        let connection = Connection::open(&original).expect("open");
+        connection
+            .execute_batch("PRAGMA cache_size = 1; CREATE TABLE notes (body TEXT); BEGIN IMMEDIATE;")
+            .expect("begin");
+        for index in 0..3_000 {
+            connection
+                .execute("INSERT INTO notes (body) VALUES (?1)", [format!("{index:0>200}")])
+                .expect("insert");
+        }
+        let journal = source.join(format!("{DATABASE_NAME}-journal"));
+        assert!(journal.exists(), "journal was not written");
+        let target = temp.path().join("target");
+        fs::create_dir(&target).expect("mkdir");
+        fs::copy(&original, target.join(DATABASE_NAME)).expect("copy database");
+        fs::copy(&journal, target.join(format!("{DATABASE_NAME}-journal"))).expect("copy journal");
+        connection.execute_batch("ROLLBACK;").expect("rollback");
+        drop(connection);
+        let database_before = fs::read(target.join(DATABASE_NAME)).expect("read");
+        let journal_before = fs::read(target.join(format!("{DATABASE_NAME}-journal"))).expect("read");
+        let reason = refused(&target);
+        assert!(
+            reason.contains("not written by Custos") || reason.contains("could not be read"),
+            "{reason}"
+        );
+        assert_eq!(
+            fs::read(target.join(DATABASE_NAME)).expect("read"),
+            database_before
+        );
+        assert_eq!(
+            fs::read(target.join(format!("{DATABASE_NAME}-journal"))).expect("read"),
+            journal_before
+        );
+    }
+
+    #[test]
+    fn custos_database_with_a_hot_journal_is_recovered_on_open() {
+        let temp = tempfile::tempdir().expect("temp");
+        let source = temp.path().join("source");
+        let (mut store, mut state, _) = ready(&source);
+        let id = state.allocate_id();
+        state.grants.push(Grant {
+            id,
+            path: "/kept".to_owned(),
+            created_at_ms: 1,
+        });
+        store.save(&state).expect("save");
+        drop(store);
+        let original = source.join(DATABASE_NAME);
+        let journal = source.join(format!("{DATABASE_NAME}-journal"));
+        let connection = Connection::open(&original).expect("open");
+        connection
+            .execute_batch("PRAGMA cache_size = 1; BEGIN IMMEDIATE;")
+            .expect("begin");
+        for index in 0..3_000 {
+            connection
+                .execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                    [format!("spill-{index}"), format!("{index:0>200}")],
+                )
+                .expect("insert");
+        }
+        assert!(journal.exists(), "journal was not written");
+        let target = temp.path().join("target");
+        fs::create_dir(&target).expect("mkdir");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).expect("chmod");
+        fs::copy(&original, target.join(DATABASE_NAME)).expect("copy database");
+        fs::copy(&journal, target.join(format!("{DATABASE_NAME}-journal"))).expect("copy journal");
+        connection.execute_batch("ROLLBACK;").expect("rollback");
+        drop(connection);
+        let (store, recovered, _) = ready(&target);
+        assert_eq!(recovered.grants.len(), 1);
+        assert_eq!(recovered.grants[0].path, "/kept");
+        let spilled: i64 = store
+            .connection()
+            .query_row("SELECT count(*) FROM meta WHERE key LIKE 'spill-%'", [], |row| {
+                row.get(0)
+            })
+            .expect("count");
+        assert_eq!(spilled, 0);
+        assert!(!target.join(format!("{DATABASE_NAME}-journal")).exists());
+    }
+
+    #[test]
+    fn newer_or_foreign_headers_are_refused_before_any_write() {
+        let temp = tempfile::tempdir().expect("temp");
+        let (store, _, _) = ready(temp.path());
+        drop(store);
+        let path = temp.path().join(DATABASE_NAME);
+        let mut bytes = fs::read(&path).expect("read");
+        bytes[APPLICATION_ID_OFFSET..APPLICATION_ID_OFFSET + 4]
+            .copy_from_slice(&0x1234_5678u32.to_be_bytes());
+        fs::write(&path, &bytes).expect("write");
+        assert!(refused(temp.path()).contains("not written by Custos"));
+        assert_eq!(fs::read(&path).expect("read"), bytes);
+        let short = tempfile::tempdir().expect("temp");
+        fs::write(short.path().join(DATABASE_NAME), b"SQLite format 3\0").expect("write");
+        assert!(refused(short.path()).contains("could not be read"));
+    }
+
+    #[test]
+    fn import_recovers_after_a_failed_attempt_and_after_database_loss() {
+        let temp = tempfile::tempdir().expect("temp");
+        let legacy = r#"{"activity":[],"exclusions":[],"grants":[{"createdAt":"2026-12-01T00:52:00Z","id":"G","path":"/work"}],"schemaVersion":1}"#;
+        fs::write(temp.path().join(LEGACY_STATE_NAME), legacy).expect("write");
+        let database = temp.path().join(DATABASE_NAME);
+        fs::write(&database, b"").expect("empty database");
+        fs::set_permissions(&database, fs::Permissions::from_mode(0o400)).expect("read-only");
+        let reason = refused(temp.path());
+        assert!(
+            reason.contains("could not be opened") || reason.contains("initialise"),
+            "{reason}"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join(LEGACY_STATE_NAME)).expect("read"),
+            legacy
+        );
+        fs::set_permissions(&database, fs::Permissions::from_mode(0o600)).expect("writable");
+        let (_, first, notice) = ready(temp.path());
+        assert!(notice.is_some());
+        assert_eq!(first.grants[0].path, "/work");
+        fs::remove_file(&database).expect("simulate database loss");
+        let (_, again, notice) = ready(temp.path());
+        assert!(notice.is_some());
+        assert_eq!(again.grants.len(), 1);
+        assert_eq!(again.grants[0].path, "/work");
+        assert_eq!(
+            fs::read_to_string(temp.path().join(LEGACY_STATE_NAME)).expect("read"),
+            legacy
+        );
+    }
+
+    #[test]
+    fn legacy_settings_are_imported_once_and_left_unchanged() {
+        let temp = tempfile::tempdir().expect("temp");
+        let legacy = r#"{"activity":[{"at":"2026-12-01T00:52:00Z","id":"A","kind":"grantAdded","rootPath":"/work","summary":"Granted a folder for metadata scanning."}],"exclusions":[{"grantID":"G","id":"E","relativePath":"node_modules"}],"grants":[{"createdAt":"2026-12-01T00:52:00Z","id":"G","path":"/work"}],"schemaVersion":1}"#;
+        fs::write(temp.path().join(LEGACY_STATE_NAME), legacy).expect("write");
+        let (_, state, notice) = ready(temp.path());
+        let notice = notice.expect("notice");
+        assert!(
+            notice.contains("imported 1 granted folders, 1 exclusions, and 1 activity notes"),
+            "{notice}"
+        );
+        assert_eq!(state.grants[0].path, "/work");
+        assert_eq!(state.exclusions[0].relative_path, "node_modules");
+        assert_eq!(state.activity.len(), 2);
+        assert_eq!(state.activity[1].kind, "settingsImported");
+        assert_eq!(
+            fs::read_to_string(temp.path().join(LEGACY_STATE_NAME)).expect("read"),
+            legacy
+        );
+        let (_, again, second_notice) = ready(temp.path());
+        assert!(second_notice.is_none());
+        assert_eq!(again, state);
+    }
+
+    #[test]
+    fn unsupported_legacy_settings_are_skipped_and_left_unchanged() {
+        let temp = tempfile::tempdir().expect("temp");
+        let legacy = r#"{"schemaVersion":2,"other":true}"#;
+        fs::write(temp.path().join(LEGACY_STATE_NAME), legacy).expect("write");
+        let (_, state, notice) = ready(temp.path());
+        assert!(notice.expect("notice").contains("schema 2"));
+        assert!(state.grants.is_empty());
+        assert_eq!(state.activity[0].kind, "settingsImportSkipped");
+        assert_eq!(
+            fs::read_to_string(temp.path().join(LEGACY_STATE_NAME)).expect("read"),
+            legacy
+        );
+
+        let linked = tempfile::tempdir().expect("temp");
+        let real = linked.path().join("real.json");
+        fs::write(&real, legacy).expect("write");
+        symlink(&real, linked.path().join(LEGACY_STATE_NAME)).expect("symlink");
+        let (_, _, notice) = ready(linked.path());
+        assert!(notice.expect("notice").contains("symbolic link"));
+    }
+
+    #[test]
+    fn journal_inherits_restricted_permissions() {
+        let temp = tempfile::tempdir().expect("temp");
+        let (store, _, _) = ready(temp.path());
+        let connection = store.connection();
+        connection
+            .execute_batch("BEGIN IMMEDIATE; INSERT INTO meta (key, value) VALUES ('probe', 'x');")
+            .expect("begin");
+        let journal = temp.path().join(format!("{DATABASE_NAME}-journal"));
+        let canonical_journal = fs::canonicalize(temp.path())
+            .expect("canonical")
+            .join(format!("{DATABASE_NAME}-journal"));
+        let present = if journal.exists() {
+            journal
+        } else {
+            canonical_journal
+        };
+        assert!(present.exists(), "journal file was not created");
+        assert_eq!(mode(&present), 0o600);
+        connection.execute_batch("ROLLBACK;").expect("rollback");
+    }
+
+    #[test]
+    fn failed_save_leaves_previous_settings() {
+        let temp = tempfile::tempdir().expect("temp");
+        let (mut store, mut state, _) = ready(temp.path());
+        let id = state.allocate_id();
+        state.grants.push(Grant {
+            id,
+            path: "/a".to_owned(),
+            created_at_ms: 0,
+        });
+        store.save(&state).expect("save");
+        let mut broken = state.clone();
+        let exclusion_id = broken.allocate_id();
+        broken.exclusions.push(Exclusion {
+            id: exclusion_id,
+            grant_id: 9_999,
+            relative_path: "x".to_owned(),
+        });
+        assert!(store.save(&broken).is_err());
+        drop(store);
+        let (_, reloaded, _) = ready(temp.path());
+        assert_eq!(reloaded.grants, state.grants);
+        assert!(reloaded.exclusions.is_empty());
+    }
+}

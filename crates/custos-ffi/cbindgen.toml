@@ -1,0 +1,15 @@
+language = "C"
+pragma_once = true
+documentation = false
+include_version = false
+cpp_compat = false
+style = "both"
+sys_includes = ["stdbool.h", "stdint.h"]
+no_includes = true
+usize_is_size_t = true
+
+[enum]
+rename_variants = "QualifiedScreamingSnakeCase"
+
+[parse]
+parse_deps = false

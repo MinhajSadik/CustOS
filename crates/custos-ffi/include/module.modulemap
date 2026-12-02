@@ -1,0 +1,4 @@
+module CustosCoreFFI {
+    header "custos.h"
+    export *
+}

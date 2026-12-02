@@ -1,0 +1,251 @@
+import Foundation
+
+public struct FileIdentity: Codable, Hashable, Sendable {
+    public var device: UInt64
+    public var inode: UInt64
+}
+
+public struct Reason: Codable, Hashable, Sendable {
+    public var code: String
+    public var detail: String
+}
+
+public enum LifecycleState: String, Codable, Hashable, Sendable {
+    case retained
+    case reviewRequired
+    case activeHold
+    case unknown
+    case verifiedDisposable
+
+    public var title: String {
+        switch self {
+        case .retained: "Protected"
+        case .reviewRequired: "Review only"
+        case .activeHold: "Active hold"
+        case .unknown: "Unknown"
+        case .verifiedDisposable: "Disposable"
+        }
+    }
+}
+
+public enum FindingKind: String, Codable, Hashable, Sendable {
+    case sourceControlDirectory
+    case packageOrBuildDirectory
+    case credentialFile
+    case databaseFile
+    case claudeDirectory
+    case codexDirectory
+    case claudeScratchpad
+}
+
+public struct PlannedAction: Codable, Hashable, Sendable {
+    public var kind: String
+    public var reason: Reason
+
+    public var explanation: String { reason.detail }
+}
+
+public struct Finding: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var relativePath: String
+    public var kind: FindingKind
+    public var state: LifecycleState
+    public var reasons: [Reason]
+    public var itemCount: UInt64
+    public var namedLogicalBytes: Int64
+    public var namedAllocatedBytes: Int64
+    public var allocationComplete: Bool
+    public var sharedLink: Bool
+    public var action: PlannedAction
+    public var identity: FileIdentity
+    public var ruleVersion: String
+
+    public var displayPath: String { relativePath.isEmpty ? "(granted folder)" : relativePath }
+}
+
+public struct CleanupPlan: Codable, Hashable, Sendable {
+    public var ruleVersion: String
+    public var findings: [Finding]
+    public var excludedCount: UInt64
+    public var executableCount: UInt64
+    public var potentiallyReclaimableBytes: Int64?
+    public var statement: String
+}
+
+public struct CoverageGap: Codable, Hashable, Sendable {
+    public var kind: String
+    public var path: String?
+    public var code: Int32?
+    public var explanation: String
+}
+
+public struct CoverageNote: Codable, Hashable, Sendable {
+    public var kind: String
+    public var resolvedPath: String?
+    public var explanation: String
+}
+
+public struct StorageTotals: Codable, Hashable, Sendable {
+    public var namedLogicalBytes: Int64
+    public var uniqueLogicalBytes: Int64
+    public var uniqueAllocatedBytes: Int64
+    public var regularNames: UInt64
+    public var uniqueRegularFiles: UInt64
+    public var directories: UInt64
+    public var symlinks: UInt64
+    public var otherEntries: UInt64
+    public var allocationUnknown: UInt64
+}
+
+public struct VolumeReading: Codable, Hashable, Sendable {
+    public var availableBytes: UInt64?
+    public var totalBytes: UInt64?
+    public var fileSystem: String?
+    public var failure: String?
+}
+
+public struct HostFacts: Codable, Hashable, Sendable {
+    public var operatingSystemVersion: String
+    public var architecture: String
+    public var physicalMemoryBytes: UInt64?
+    public var modelIdentifier: String?
+}
+
+public enum AgentFamily: String, Codable, Hashable, Sendable {
+    case claudeCode
+    case codex
+}
+
+public enum AgentLayout: String, Codable, Hashable, Sendable {
+    case stateHome
+    case projectConfiguration
+    case scratchpad
+}
+
+public enum ActivityEvidence: String, Codable, Hashable, Sendable {
+    case processNameObserved
+    case unknown
+    case visibilityUnavailable
+}
+
+public struct AgentCount: Codable, Hashable, Sendable {
+    public var label: String
+    public var value: UInt64
+}
+
+public struct AgentReport: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var family: AgentFamily
+    public var layout: AgentLayout
+    public var relativePath: String
+    public var version: String?
+    public var activity: ActivityEvidence
+    public var counts: [AgentCount]
+    public var limitations: [String]
+    public var evidence: [Reason]
+
+    public var displayPath: String { relativePath.isEmpty ? "(granted folder)" : relativePath }
+}
+
+public struct ScanSnapshot: Codable, Hashable, Sendable {
+    public var rootPath: String
+    public var scannedAtMs: Int64
+    public var totals: StorageTotals
+    public var findings: [Finding]
+    public var agents: [AgentReport]
+    public var gaps: [CoverageGap]
+    public var notes: [CoverageNote]
+    public var visitedEntries: UInt64
+    public var peakDirectoryWorkers: UInt32
+    public var ruleVersion: String
+    public var volume: VolumeReading
+    public var host: HostFacts
+
+    public var isComplete: Bool { gaps.isEmpty }
+    public var wasCancelled: Bool { gaps.contains { $0.kind == "cancelled" } }
+}
+
+public struct Grant: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var path: String
+    public var createdAtMs: Int64
+}
+
+public struct Exclusion: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var grantId: Int64
+    public var relativePath: String
+}
+
+public struct ActivityEvent: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var atMs: Int64
+    public var kind: String
+    public var rootPath: String
+    public var summary: String
+
+    public var date: Date { Date(timeIntervalSince1970: TimeInterval(atMs) / 1000) }
+}
+
+public struct SessionView: Codable, Hashable, Sendable {
+    public var grants: [Grant]
+    public var exclusions: [Exclusion]
+    public var activity: [ActivityEvent]
+    public var canPersist: Bool
+    public var blockingError: String?
+    public var notice: String?
+    public var scanningGrantId: Int64?
+    public var scannedGrantIds: [Int64]
+
+    public static let empty = SessionView(
+        grants: [],
+        exclusions: [],
+        activity: [],
+        canPersist: false,
+        blockingError: nil,
+        notice: nil,
+        scanningGrantId: nil,
+        scannedGrantIds: []
+    )
+}
+
+public struct ScanOutcome: Codable, Hashable, Sendable {
+    public var accepted: Bool
+    public var grantId: Int64
+    public var snapshot: ScanSnapshot
+}
+
+public struct ScanTicket: Codable, Hashable, Sendable {
+    public var grantId: Int64
+    public var generation: UInt64
+}
+
+public struct ScanStarted: Codable, Hashable, Sendable {
+    public var ticket: ScanTicket
+    public var view: SessionView
+}
+
+public struct ScanResult: Codable, Hashable, Sendable {
+    public var outcome: ScanOutcome
+    public var view: SessionView
+}
+
+public struct GrantAdded: Codable, Hashable, Sendable {
+    public var grantId: Int64
+    public var view: SessionView
+}
+
+public struct BuildInfo: Codable, Hashable, Sendable {
+    public var productVersion: String
+    public var ruleVersion: String
+    public var mutationEnabled: Bool
+    public var storeSchemaVersion: Int64
+    public var maximumCatalogEntries: UInt64
+    public var maximumDirectoryWorkers: UInt64
+    public var planStatement: String
+}
+
+struct ErrorBody: Codable, Sendable {
+    var status: String
+    var message: String
+}

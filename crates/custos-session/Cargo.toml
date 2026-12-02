@@ -1,0 +1,23 @@
+[package]
+name = "custos-session"
+description = "Application service shared by every native shell: grants, exclusions, activity, scans and the read-only cleanup preview."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+custos-core.workspace = true
+custos-scan.workspace = true
+custos-store.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+custos-platform.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

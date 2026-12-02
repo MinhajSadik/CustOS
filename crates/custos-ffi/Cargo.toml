@@ -1,0 +1,24 @@
+[package]
+name = "custos-ffi"
+description = "Versioned C ABI over the Custos session service for native shells."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+custos-core.workspace = true
+custos-session.workspace = true
+custos-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

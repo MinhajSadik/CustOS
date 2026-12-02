@@ -1,0 +1,22 @@
+[package]
+name = "custos-platform"
+description = "Native operating-system adapters for Custos. macOS is the only implemented target."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+custos-core.workspace = true
+custos-scan.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
