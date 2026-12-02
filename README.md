@@ -65,7 +65,21 @@ Set `CUSTOS_KEEP_SANDBOX=1` to keep the disposable folder afterwards. Setting `H
 ./scripts/verify-offline.sh /private/tmp/custos-bench-tree
 ```
 
-After a package build and `cargo build --release -p custos-cli`, this checks that the app and the CLI import no networking symbols and link no networking framework, that the no-network sandbox profile is enforced on this Mac, and that a scan of the given folder completes with IP networking denied. It fails if any inspection tool fails. It does not watch live network traffic.
+After a package build and `cargo build --release -p custos-cli`, this checks that the app and the CLI import no networking symbols and link no networking framework, that the no-network sandbox profile is enforced on this Mac, and that a scan of the given folder completes with IP networking denied. It then runs the same scan under a profile that kills the process on its first IP connection, IP bind, or DNS lookup, after checking that the profile kills two network controls, so a pass shows that the scan did not try to use the network, not only that it worked without it. It fails if any inspection tool fails. It does not capture live network traffic.
+
+### Owner check
+
+```sh
+./scripts/owner-check.sh
+```
+
+Some checks need a person: the folder picker (it runs in a separate system process), the menu bar item, and VoiceOver. This script starts the packaged app with empty isolated settings and disposable test folders under `build/owner-check/`, prints numbered steps, and when you quit Custos it checks the saved settings and the app's lifecycle log for each step and asks you to confirm what only you can see. Your real settings are not used, and the run fails if they change. Custos runs under a sandbox profile that kills it on its first IP connection, IP bind, or DNS lookup, after the script checks that the profile kills two network controls; the folder picker runs in a separate system process that the profile does not cover.
+
+The app writes quit and shutdown events to the unified log:
+
+```sh
+log show --predicate 'subsystem == "local.custos.macos"' --last 10m
+```
 
 ## Build a local app
 
@@ -81,7 +95,9 @@ The script builds a universal (Apple silicon and Intel) release of the core and 
 
 Closing the window keeps Custos running in the menu bar. Open the window again from the menu bar item, the Window menu, or the Dock; it shows the same folders and scan results. Quit Custos from the menu bar item or with Command-Q. A running scan is cancelled, and the app waits up to three seconds for it to finish before exiting. Custos never scans in the background on its own.
 
-Settings are stored in `~/Library/Application Support/Custos/custos.sqlite3`. On first launch, settings from Custos 0.1 (`state.json` in the same folder) are imported once; `state.json` is only read and is left in place, so deleting `custos.sqlite3` imports it again. Set `CUSTOS_STATE_DIR` to an absolute path to use a different folder; for tests and experiments use `scripts/isolated-run.sh` instead, which also checks that the real folder did not change.
+The Cleanup section is a read-only preview. Exclude hides one item; Exclude Class hides every finding of the selected finding's kind, in this folder or, if you choose it, in all folders. Exclusions only hide rows from the preview: storage totals and the inventory still include them, protected items stay protected, and nothing becomes removable. Settings lists class exclusions with a Remove button. The preview status says which scan it matches and whether it is complete, partial, or outdated, for example after the folder's permissions or access control list changed or it was replaced. The Overview and the menu bar status line also say when the results are outdated. Custos does not watch folders, so changes inside a folder appear only after the next scan; Check Again re-reads the folder and agent processes without rescanning.
+
+Settings are stored in `~/Library/Application Support/Custos/custos.sqlite3` (schema 2; earlier builds refuse to open it and leave it unchanged). On first launch, settings from Custos 0.1 (`state.json` in the same folder) are imported once; `state.json` is only read and is left in place, so deleting `custos.sqlite3` imports it again. Set `CUSTOS_STATE_DIR` to an absolute path to use a different folder; for tests and experiments use `scripts/isolated-run.sh` instead, which also checks that the real folder did not change.
 
 ## Command line
 
@@ -89,7 +105,7 @@ Settings are stored in `~/Library/Application Support/Custos/custos.sqlite3`. On
 cargo run -p custos-cli --release -- scan ~/Projects
 ```
 
-`custos scan PATH --json` prints the scan and the read-only cleanup preview as JSON. `custos info` prints the build and host facts. The tool never changes files, and it exits with failure when the folder could not be scanned at all.
+`custos scan PATH --json` prints the scan and the read-only cleanup preview as JSON. `--exclude-class FINDING_KIND` (for example `--exclude-class packageOrBuildDirectory`) hides a class from the preview; names are the stable identifiers in the JSON `kind` field, not display titles. `custos info` prints the build and host facts. The tool never changes files, and it exits with failure when the folder could not be scanned at all.
 
 A scan reports logical, unique, and allocated bytes, plus two APFS facts per unique file: the bytes no clone or snapshot shares (unshared allocated bytes) and whether the file may share blocks. When the volume does not report them, the count of unreported files is shown next to the value. None of these numbers is space Custos can reclaim. Items whose names or layout match source control, credentials, databases, Claude Code or Codex state, linked Git worktrees, Time Machine and `.bak` backups, or iCloud, Dropbox, OneDrive, and other cloud-storage folders are marked protected with a reason. Nothing can be cleaned up in this build.
 
