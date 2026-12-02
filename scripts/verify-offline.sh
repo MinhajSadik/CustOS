@@ -64,4 +64,23 @@ if [ -n "$tree" ]; then
         fail "the scan did not complete with IP networking denied, or the folder could not be scanned"
     fi
 fi
+attempt_profile='(version 1)(allow default)(deny network* (remote ip) (with send-signal SIGKILL))(deny network* (local ip) (with send-signal SIGKILL))(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")) (with send-signal SIGKILL))'
+killed() {
+    sandbox-exec -p "$attempt_profile" "$@" > /dev/null 2>&1
+    [ "$?" -eq 137 ]
+}
+if killed /usr/bin/nc -z -w 1 127.0.0.1 9 && killed /usr/bin/python3 -I -c 'import socket; socket.getaddrinfo("custos-offline-check.invalid", 80)'; then
+    echo "ok   the attempt-detection profile kills a process on its first IP connection or DNS lookup"
+    if [ -n "$tree" ]; then
+        attempt_status=0
+        "$root/scripts/isolated-run.sh" sandbox-exec -p "$attempt_profile" "$cli" scan "$tree" --json > /dev/null || attempt_status=$?
+        case "$attempt_status" in
+            0) echo "ok   the scan of $tree made no IP connection, IP bind, or DNS lookup (any attempt would have killed it)" ;;
+            137) fail "the scan attempted network access and was killed" ;;
+            *) fail "the scan under the attempt-detection profile exited with status $attempt_status" ;;
+        esac
+    fi
+else
+    fail "the attempt-detection profile did not kill the network controls, so it proves nothing on this Mac"
+fi
 exit "$status"
