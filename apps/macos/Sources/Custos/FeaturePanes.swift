@@ -40,6 +40,7 @@ struct CleanupPane: View {
                     }
                 }
                 .frame(minHeight: 240)
+                .accessibilityLabel("Findings")
                 HStack {
                     Button("Exclude") {
                         guard let selection, let finding = findings.first(where: { $0.id == selection }) else { return }
@@ -211,6 +212,8 @@ struct SettingsPane: View {
                             Text(grant.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                             Spacer()
                             Button("Revoke") { model.revoke(id: grant.id) }
+                                .accessibilityLabel("Revoke \(grant.path)")
+                                .accessibilityInputLabels(["Revoke"])
                         }
                     }
                     Button("Choose Folder") { model.chooseFolders() }
@@ -232,6 +235,8 @@ struct SettingsPane: View {
                             }
                             Spacer()
                             Button("Remove") { model.removeExclusion(row.1) }
+                                .accessibilityLabel("Remove exclusion \(row.1.relativePath == "." ? "(granted folder)" : row.1.relativePath) in \(row.0)")
+                                .accessibilityInputLabels(["Remove"])
                         }
                     }
                 }
