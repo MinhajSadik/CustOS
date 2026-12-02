@@ -18,6 +18,7 @@ sandbox="$(mktemp -d "${TMPDIR:-/tmp}/custos-isolated.XXXXXXXX")"
 mkdir -p "$sandbox/home" "$sandbox/state"
 before="$(fingerprint)"
 status=0
+trap ':' INT
 env HOME="$sandbox/home" CFFIXED_USER_HOME="$sandbox/home" CUSTOS_STATE_DIR="$sandbox/state" CUSTOS_TEST_ISOLATION=1 "$@" || status=$?
 after="$(fingerprint)"
 if [ "$before" != "$after" ]; then

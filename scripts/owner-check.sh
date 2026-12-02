@@ -26,7 +26,7 @@ killed() {
     sandbox-exec -p "$profile" "$@" > /dev/null 2>&1
     [ "$?" -eq 137 ]
 }
-if killed /usr/bin/nc -z -w 1 127.0.0.1 9 && killed /usr/bin/python3 -I -c 'import socket; socket.getaddrinfo("custos-offline-check.invalid", 80)'; then
+if killed /usr/bin/nc -z -w 1 127.0.0.1 9 2>/dev/null && killed /usr/bin/python3 -I -c 'import socket; socket.getaddrinfo("custos-offline-check.invalid", 80)' 2>/dev/null; then
     controls=killed
 else
     controls=survived
@@ -39,6 +39,13 @@ Your real Custos settings are not used, and the run fails if they change.
 Custos runs under a sandbox profile that kills it with status 137 on its
 first IP connection, IP bind, or DNS lookup. The folder picker runs in a
 separate system process, which the profile does not cover.
+
+The Custos window can open behind this Terminal window. If you do not
+see it, click the Custos icon in the Dock.
+
+Finish with step 9, Quit Custos from the menu bar icon. Ctrl-C stops the
+check early: the evidence is still printed, but the remaining steps count
+as not done and the questions are skipped.
 
 Do these steps in order:
 
@@ -73,6 +80,7 @@ The script prints the evidence when Custos quits.
 EOF
 started="$(date '+%Y-%m-%d %H:%M:%S')"
 app_status=0
+trap ':' INT
 "$root/scripts/isolated-run.sh" env CUSTOS_STATE_DIR="$check/state" sandbox-exec -p "$profile" "$app" > "$check/app.log" 2>&1 || app_status=$?
 chmod 700 "$check/locked"
 status=0
@@ -97,6 +105,9 @@ case "$app_status" in
             report "ok   Custos exited with status 0, so the Custos process made no IP connection, IP bind, or DNS lookup (the folder picker process is not covered)"
         fi ;;
     3) fail "the real Custos settings folder changed during the run" ;;
+    130)
+        report "ok   the real Custos settings folder did not change"
+        fail "Custos was stopped with Ctrl-C instead of Quit Custos, so the check ended early" ;;
     137) fail "Custos was killed because it attempted network access" ;;
     *) fail "Custos exited with status $app_status (see $check/app.log)" ;;
 esac
@@ -151,7 +162,9 @@ ask() {
         *) fail "owner did not confirm: $1" ;;
     esac
 }
-if [ -t 1 ] && [ -r /dev/tty ]; then
+if [ "$app_status" -eq 130 ]; then
+    report "Questions skipped because the check was stopped early. Run ./scripts/owner-check.sh again and finish with Quit Custos."
+elif [ -t 1 ] && [ -r /dev/tty ]; then
     ask "Step 1: did cancelling the folder picker leave the folder list unchanged?"
     ask "Step 4: did Overview show Partial and system code 13 for the locked folder?"
     ask "Step 6: did Custos keep running with its menu bar icon after the window closed?"
