@@ -17,7 +17,7 @@ final class CustosAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let waiting = model.prepareForTermination {
+        let waiting = model.prepareForTermination { _ in
             sender.reply(toApplicationShouldTerminate: true)
         }
         return waiting ? .terminateLater : .terminateNow

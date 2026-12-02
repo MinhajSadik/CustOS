@@ -34,6 +34,11 @@ enum AppSection: String, CaseIterable, Identifiable {
     }
 }
 
+enum TerminationOutcome: Equatable {
+    case workersFinished
+    case timedOut
+}
+
 enum ScanPhase: Equatable {
     case idle
     case scanning(visited: UInt64)
@@ -61,7 +66,9 @@ final class AppModel {
     private var activeScan: UUID?
     private var activeScanGrantID: Int64?
     private(set) var outstandingScanJobs = 0
-    private let scanQueue = DispatchQueue(label: "custos.scan", qos: .userInitiated)
+    private let scanQueue: DispatchQueue
+    let terminationGrace: TimeInterval
+    private(set) var lastTerminationOutcome: TerminationOutcome?
 
     static func defaultStateDirectory() -> URL? {
         let environment = ProcessInfo.processInfo.environment
@@ -82,7 +89,13 @@ final class AppModel {
         return base.appendingPathComponent("Custos", isDirectory: true)
     }
 
-    init(stateDirectory: URL?) {
+    init(
+        stateDirectory: URL?,
+        scanQueue: DispatchQueue = DispatchQueue(label: "custos.scan", qos: .userInitiated),
+        terminationGrace: TimeInterval = AppModel.terminationGraceSeconds
+    ) {
+        self.scanQueue = scanQueue
+        self.terminationGrace = terminationGrace
         host = try? CustosEngine.hostFacts()
         build = try? CustosEngine.buildInfo()
         do {
@@ -142,7 +155,7 @@ final class AppModel {
         NSApplication.shared.activate()
     }
 
-    func prepareForTermination(_ finished: @escaping @MainActor () -> Void) -> Bool {
+    func prepareForTermination(_ finished: @escaping @MainActor (TerminationOutcome) -> Void) -> Bool {
         guard !isTerminating else { return true }
         isTerminating = true
         guard isScanning || outstandingScanJobs > 0, let engine else { return false }
@@ -155,16 +168,17 @@ final class AppModel {
             }
         }
         var replied = false
-        let reply: @MainActor () -> Void = {
+        let reply: @MainActor (TerminationOutcome) -> Void = { outcome in
             guard !replied else { return }
             replied = true
-            finished()
+            self.lastTerminationOutcome = outcome
+            finished(outcome)
         }
         scanQueue.async {
-            Task { @MainActor in reply() }
+            Task { @MainActor in reply(.workersFinished) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.terminationGraceSeconds) {
-            MainActor.assumeIsolated { reply() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + terminationGrace) {
+            MainActor.assumeIsolated { reply(.timedOut) }
         }
         return true
     }

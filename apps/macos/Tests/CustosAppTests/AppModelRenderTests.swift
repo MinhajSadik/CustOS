@@ -96,7 +96,10 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertNotNil(model.view.scanningGrantId)
         let finished = expectation(description: "termination reply")
         let started = Date()
-        let waiting = model.prepareForTermination { finished.fulfill() }
+        let waiting = model.prepareForTermination { outcome in
+            XCTAssertEqual(outcome, .workersFinished)
+            finished.fulfill()
+        }
         XCTAssertTrue(waiting)
         XCTAssertFalse(model.isScanning)
         XCTAssertNil(model.view.scanningGrantId)
@@ -118,7 +121,10 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertEqual(model.outstandingScanJobs, 1)
         let finished = expectation(description: "termination reply")
         let started = Date()
-        XCTAssertTrue(model.prepareForTermination { finished.fulfill() })
+        XCTAssertTrue(model.prepareForTermination { outcome in
+            XCTAssertEqual(outcome, .workersFinished)
+            finished.fulfill()
+        })
         await fulfillment(of: [finished], timeout: 5)
         XCTAssertLessThan(Date().timeIntervalSince(started), AppModel.terminationGraceSeconds - 0.5)
         try await Task.sleep(for: .milliseconds(200))
@@ -126,9 +132,57 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertNil(model.selectedSnapshot)
     }
 
+    func testQuittingRightAfterRevokeStillWaitsForTheScan() async throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        model.addGrant(path: try largeTree().path)
+        let grant = try XCTUnwrap(model.selectedGrantID)
+        model.scanSelected()
+        model.revoke(id: grant)
+        XCTAssertFalse(model.isScanning)
+        XCTAssertTrue(model.grants.isEmpty)
+        XCTAssertEqual(model.outstandingScanJobs, 1)
+        let finished = expectation(description: "termination reply")
+        XCTAssertTrue(model.prepareForTermination { outcome in
+            XCTAssertEqual(outcome, .workersFinished)
+            finished.fulfill()
+        })
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertEqual(model.lastTerminationOutcome, .workersFinished)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.outstandingScanJobs, 0)
+        XCTAssertTrue(model.snapshots.isEmpty)
+    }
+
+    func testQuitTimeoutIsReportedAsUnconfirmedNotAsFinished() async throws {
+        let queue = DispatchQueue(label: "custos.test.scan")
+        let gate = DispatchSemaphore(value: 0)
+        queue.async { gate.wait() }
+        let model = AppModel(stateDirectory: try makeTemp(), scanQueue: queue, terminationGrace: 0.3)
+        model.addGrant(path: try largeTree().path)
+        model.scanSelected()
+        XCTAssertEqual(model.outstandingScanJobs, 1)
+        let replied = expectation(description: "termination reply")
+        var observed: TerminationOutcome?
+        XCTAssertTrue(model.prepareForTermination { outcome in
+            observed = outcome
+            replied.fulfill()
+        })
+        await fulfillment(of: [replied], timeout: 3)
+        XCTAssertEqual(observed, .timedOut)
+        XCTAssertEqual(model.lastTerminationOutcome, .timedOut)
+        XCTAssertEqual(model.outstandingScanJobs, 1)
+        gate.signal()
+        for _ in 0..<300 where model.outstandingScanJobs > 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.outstandingScanJobs, 0)
+        XCTAssertEqual(model.lastTerminationOutcome, .timedOut)
+        XCTAssertNil(model.selectedSnapshot)
+    }
+
     func testQuittingWhileIdleTerminatesImmediately() throws {
         let model = AppModel(stateDirectory: try makeTemp())
-        XCTAssertFalse(model.prepareForTermination { XCTFail("an idle app must not wait") })
+        XCTAssertFalse(model.prepareForTermination { _ in XCTFail("an idle app must not wait") })
         XCTAssertTrue(model.isTerminating)
     }
 
