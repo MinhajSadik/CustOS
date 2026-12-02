@@ -22,12 +22,23 @@ chmod 000 "$check/locked"
 results="$check/results.txt"
 : > "$results"
 profile='(version 1)(allow default)(deny network* (remote ip) (with send-signal SIGKILL))(deny network* (local ip) (with send-signal SIGKILL))(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")) (with send-signal SIGKILL))'
+killed() {
+    sandbox-exec -p "$profile" "$@" > /dev/null 2>&1
+    [ "$?" -eq 137 ]
+}
+if killed /usr/bin/nc -z -w 1 127.0.0.1 9 && killed /usr/bin/python3 -I -c 'import socket; socket.getaddrinfo("custos-offline-check.invalid", 80)'; then
+    controls=killed
+else
+    controls=survived
+fi
 cat <<EOF
 Custos owner check
 
 Custos starts with empty settings in $check/state.
 Your real Custos settings are not used, and the run fails if they change.
-Any network attempt by Custos ends it at once with status 137.
+Custos runs under a sandbox profile that kills it with status 137 on its
+first IP connection, IP bind, or DNS lookup. The folder picker runs in a
+separate system process, which the profile does not cover.
 
 Do these steps in order:
 
@@ -74,8 +85,17 @@ fail() {
 }
 echo
 report "Evidence from $check"
+if [ "$controls" = killed ]; then
+    report "ok   before the run, the profile killed an IP connection control and a DNS lookup control"
+else
+    fail "before the run, the profile did not kill the network controls, so it cannot show whether Custos tried to use the network"
+fi
 case "$app_status" in
-    0) report "ok   Custos exited with status 0: no network attempt, and the real settings folder did not change" ;;
+    0)
+        report "ok   the real Custos settings folder did not change"
+        if [ "$controls" = killed ]; then
+            report "ok   Custos exited with status 0, so the Custos process made no IP connection, IP bind, or DNS lookup (the folder picker process is not covered)"
+        fi ;;
     3) fail "the real Custos settings folder changed during the run" ;;
     137) fail "Custos was killed because it attempted network access" ;;
     *) fail "Custos exited with status $app_status (see $check/app.log)" ;;
