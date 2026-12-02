@@ -690,7 +690,7 @@ Not run: 20 cold-cache runs, because flushing the cache needs `sudo purge`, whic
 | P1 | Does the shared Rust core keep behavior parity, safety, performance, and portability behind the native Mac UI? | **Partially run, 2 December 2026.** Parity: identical results with Swift 0.1 on two trees. Safety: the tests, sanitizer runs, fuzzing, and C ABI contract in sections 23 and 28. Performance: section 29 tables. Portability: compile checks for Linux and Windows targets. Not run: a Windows or Linux adapter and shell, reference hardware, a native Intel Mac, macOS 26.0. Superseded wording (1 December): “Does a shared core earn its cost? Not run. DEC-ARCH-001 accepts Swift for the Mac slice without it.” | Windows and Linux shells consume the same core before release (P8). |
 | P2 | Can the native UI and boundary stay usable under load? | Not run. The window appeared in 30 of 30 launches, all panes rendered offscreen with live data, and scans run off the main thread. Load, VoiceOver, and input latency were not measured. | Read-only alpha UX. |
 | P3 | Which bytes can be accounted for? | Partial. 30 November probe; hard-link, sparse-file, APFS clone (`cp -c`), and transparent-compression tests; APFS private size and the may-share-blocks flag per file (F09). Which files share the blocks, snapshot usage, and online-only placeholders were not tested. | Any reclaimable-byte claim. |
-| P4 | Can an external class be attributed and shown to be disposable? | Not run. Scratchpads are retained, not a candidate. No class is disposable. | Any cleanup execution. |
+| P4 | Can an external class be attributed and shown to be disposable? | Researched, not passed (2 December 2026). Candidate: Go build-cache entries that Go 1.27.3's own trimmer would delete (section 34), with a fixture run showing offline regeneration and a content-addressed restore collision. Attribution in a scan, the eligibility rule, and an independent review are still missing. Scratchpads are retained, not a candidate. No class is disposable. | Any cleanup execution. |
 | P5 | Can a move and restore bind to the intended item? | Not run. Authorized shape: generated files, ≤32 MiB, disposable journal, same-volume custody, no purge. The descriptor-relative `O_NOFOLLOW_ANY | O_RESOLVE_BENEATH` opens are a candidate building block. | F04 and any mutation. |
 | P6 | Can interruption be reconciled without losing the only copy? | Not run. Same fixture limits as P5. | F05, F11, REQ-REC-0001. |
 | P7 | Does closed-app scheduling need IPC? | Not run. Foreground-only until it passes. | F06, F07, automation. |
@@ -844,6 +844,45 @@ After milestone 1: P4 against a synthetic external class, then P5 and P6 on gene
 
 Effort guesses from 30 November (2–4 weeks for a read-only alpha, 3–6 for a recoverable beta) are planning allowances, not schedule commitments.
 
+### P4 candidate and the P4–P6 plan
+
+Researched on 2 December 2026. Nothing below is implemented, and no cleanup, move, quarantine, or purge is enabled. DEC-SAFE-001 and REQ-CLEAN-0004 still apply.
+
+Recommended first external class: Go build-cache entries that Go's own trimmer would delete. Precisely: regular files with one link, named 64 hexadecimal digits followed by `-a` or `-d`, directly inside one of the 256 two-digit hexadecimal subdirectories of a Go build cache, whose modification time is at least 5 days and 1 hour old, checked with a clock that has not moved backwards since the scan, while no `go` process is observed. Everything else in the cache is out of the class: the top-level `README`, `trim.txt`, `testexpire.txt`, and `log.txt`; the `fuzz` directory, whose removal Go says may make fuzzing less effective until new inputs are found; `-d` entries that are directories (cached executables); symlinks and multi-link files; caches served through `GOCACHEPROG`; and any cache whose layout does not match.
+
+Why this class:
+
+| Question | Evidence |
+|---|---|
+| Producer and ownership | `go help cache` (Go 1.27.3): the go command owns the cache, it is safe for concurrent go commands, the default location is `go-build` in the user cache directory (`~/Library/Caches/go-build` on macOS), and `GOCACHE` overrides it. |
+| Retention and disposal | Go deletes unused data itself: `cmd/go/internal/cache/cache.go` lines 337–350 set a 1-hour last-use update interval, a daily trim, and a 5-day limit, and `trimSubdir` (lines 438–465) removes only `-a` and `-d` names older than 5 days plus 1 hour. `go clean -cache` removes the 256 subdirectories and `log.txt` and keeps the top directory, `README`, `trim.txt`, and `fuzz` (`cmd/go/internal/clean/clean.go` lines 159–184). The class boundary is exactly Go's own trim rule, so Custos would only touch what Go deletes at its next trim, with the same exposure to a concurrent build that Go's trim already accepts. |
+| Activity | Last use is the modification time, which Go refreshes at most once an hour on use. Custos already reads the process list for agent activity; the class would also treat any running `go` process as activity and make nothing eligible in that pass. |
+| Recovery | A fixture run on 2 December with a temporary `GOCACHE`, `GOENV=off`, and `GOPROXY=off`: the first build left `README`, `trim.txt`, 256 subdirectories, 232 `-a` and 174 `-d` regular files, none with more than one link. All 176 outputs then present were moved to a custody folder on the same volume; the next `go build` recompiled 58 packages offline and produced a byte-identical binary. |
+| Attribution without reading contents | Layout and names only: a `go-build` directory with `README` and `trim.txt` regular files and 256 two-digit hexadecimal subdirectories, entries matching the name pattern. The layout is internal to `cmd/go`, not a public contract, so the rule is versioned against Go 1.27.3 and an unknown layout yields no candidate. |
+
+The same fixture run found a recovery problem P5 must solve: after the rebuild, all 176 original names were occupied again by byte-identical files, because the cache is content-addressed. A restore that never overwrites (REQ-REC-0002) would find every name taken. The restore outcome for an occupied name with identical content must be explicit: report that the producer regenerated it, keep custody, and leave disposal of the custody copy to a separate, later consent.
+
+Limits of the recommendation. Go already trims this cache, so under REQ-CLEAN-0005 Custos must not add an unattended purge. The first action would be a user-started, reversible same-volume move (REQ-AUTO-0003). Its space value is small: only entries Go would delete at its next trim, which matter mainly when `go` has not run for days. The class is chosen to prove the attribution, custody, and recovery machinery safely, not to carry the commercial case.
+
+Classes compared and rejected for the first trial:
+
+| Class | Reason |
+|---|---|
+| Cargo global cache (`~/.cargo/registry`, git checkouts) | Cargo deletes it itself since Rust 1.88 (3 months for downloaded files, 1 month for locally recreatable ones), so REQ-CLEAN-0005 applies; downloaded files need the network to recover. |
+| Cargo `target` folders and other Git-ignored build folders | Owned by each project, may hold outputs that cannot be recreated (benchmark history, coverage reports), and are written during builds. Git-ignored is not evidence of disposability (REQ-CLEAN-0001). |
+| Xcode DerivedData | Apple's Xcode help says it holds indexes, logs, and build products and can be re-created from source, but logs cannot, resolved Swift packages need the network (secondary sources only), there is no published retention rule, and Xcode may be writing to it. |
+| npm, pip, and Homebrew caches | Each producer has its own cleanup (`npm cache verify` and a self-healing cache, `pip cache purge`, `brew cleanup` removing downloads older than 120 days, from the installed tools' help), and recovery needs the network. |
+| Go module cache | Recovery needs the network; Go provides `go clean -modcache`. |
+| Go fuzz cache | Go says removing it may make fuzzing less effective until new inputs are found; the inputs cannot be recreated on demand. |
+| Claude Code and Codex state | Protected user data and producer-owned retention. Never a cleanup class. |
+
+Plan, in order. Each step advances only when the previous one passes, and none touches a real cache:
+
+1. P4, read-only. Record modification time in the catalog (the scan does not keep it today). Add a versioned Go build-cache layout detector and a finding kind whose eligibility is computed but never executable, with a reason code for every exclusion above. Test on generated caches: mismatched layouts, the `fuzz` directory, directory entries, multi-link files, recent entries, a clock moved backwards, and an observed `go` process. P4 passes when the computed set matches what Go's own trim would delete on the same fixtures, no entry outside the class is ever listed as eligible, an independent review agrees, and the owner accepts the class.
+2. P5, generated fixtures only (at most 32 MiB, disposable journal, same-volume custody, no purge). Move with `renameatx_np` from the parent directory's descriptor using `RENAME_EXCL` (after checking `VOL_CAP_INT_RENAME_EXCL`), `RENAME_NOFOLLOW_ANY`, and `RENAME_RESOLVE_BENEATH`, all present in the host's `rename(2)` manual; compare device, inode, size, and modification time before and after; record each step in the REQ-REC-0001 journal; restore with `RENAME_EXCL`, including the occupied-by-identical-content outcome. Tests: an entry replaced between plan and move is skipped and explained; a symlink swap is refused; a cross-volume custody target is refused; `go build` succeeds after a move.
+3. P6, generated fixtures only. Stop the mover at each journal state of the 30 November crash table and reconcile both copies, neither copy, and an identity mismatch without losing the only copy.
+4. Only then, with an independent safety review and the owner's separate authorization, a first user-started move of real trim-eligible entries. Purge stays out of scope.
+
 ## 35. Requirement implementation and verification status
 
 Host for the 2 December work: Mac16,5, 48 GiB, macOS 27.2.1 (26B131), Darwin arm64, Xcode 27.2 (27B52), Swift 6.4.2, Rust 1.100.1. Apple Events, Accessibility, and screen recording were not granted to the shell, so the shell captured window pixels only through the offscreen render test. Later that day the owner allowed the desktop computer-use tool to control Custos. It drove isolated packaged instances through their window and app menus and read their accessibility names. It cannot reach the system menu bar, and VoiceOver was not used.
@@ -965,6 +1004,13 @@ Sources used for the hardening work of 2 December:
 - Apple [`MenuBarExtra`](https://developer.apple.com/documentation/swiftui/menubarextra), [`Window`](https://developer.apple.com/documentation/swiftui/window), [`applicationShouldTerminate(_:)`](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminate(_:)), and [`applicationShouldTerminateAfterLastWindowClosed(_:)`](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminateafterlastwindowclosed(_:)).
 - The behaviour of `CFFIXED_USER_HOME` and of `O_DIRECTORY | O_NOFOLLOW` on a symlink (`ENOTDIR` on macOS) was confirmed on the host, not taken from documentation.
 
+Sources used for the P4 research on 2 December 2026:
+
+- Go 1.27.3 on the host: `go help cache`, and the sources `cmd/go/internal/cache/cache.go` (expiry constants, `Trim`, `trimSubdir`), `cmd/go/internal/cache/default.go` (`README` text), and `cmd/go/internal/clean/clean.go` (`-cache`, `-testcache`, `-fuzzcache`).
+- [Announcing Rust 1.88.0](https://blog.rust-lang.org/2025/06/26/Rust-1.88.0/) and [rust-lang/cargo#14287](https://github.com/rust-lang/cargo/pull/14287): Cargo's automatic cache cleaning and its thresholds.
+- [Manage the locations of project-generated files](https://help.apple.com/xcode/mac/current/en.lproj/deva52afe8a4.html) (Xcode help): what DerivedData holds.
+- The installed tools' own help: `brew cleanup --help` (Homebrew 7.0.16), `npm help cache` (npm 11.19.1), and the host's `rename(2)` manual (`renameatx_np` flags).
+
 Bright Data was not available in the 1 December session because the API token was rejected. Context7 required authorization in the 2 December session and was not used; the sources above were read directly. Prices and trademark status were not rechecked after 30 November 2026.
 
 ## 38. Decision and requirement change history
@@ -987,6 +1033,7 @@ Bright Data was not available in the 1 December session because the API token wa
 | 2 December 2026 | Owner authorized RA-8 (class exclusion and preview freshness), metadata-only discovery of the real `~/.claude` and `~/.codex` (RA-5), and the remaining read-only alpha work. DEC-PROD-010 recorded; F03 implemented for classes with freshness status (`554f2eb`). Settings schema 2 adds `class_exclusions`; a schema 1 file is upgraded in place on first open, and earlier builds refuse schema 2. Added: quit and worker outcomes in the unified log (`9ec774b`), network attempt detection in the offline check (`1930c86`), the owner check (`49834cd`), and the unknown-class test (`842e647`). |
 | 2 December 2026 | Fourth independent review: APPROVE with five advisories. A3, A4, and A5 fixed (`e240e44`, `1b45836`, `d64735d`); A1 and A2 are open in section 36. |
 | 2 December 2026 | Product version 0.2.0, C ABI version 1, settings schema 2. |
+| 2 December 2026 | P4 researched: Go build-cache entries that Go's own trimmer would delete recommended as the first external class, with the P4–P6 plan in section 34. P4 not passed; nothing enabled. |
 | 2 December 2026 | Test results for the hardening code (after the third review's fixes), moved here from section 28 when the RA-8 results replaced them: `cargo nextest run --workspace` 98 passed (core 27, platform 15, scan 13, store 22, session 12, ffi 6, cli 3); AddressSanitizer 95 passed (the command omitted `-p custos-cli`); `swift test` 18 passed (7 bridge; 11 app: model and render, cancellation, quit during a scan, quit right after Cancel, quit right after Revoke, quit time-out recorded as unconfirmed, quit while idle, Menu Bar status line, no pane needs a window taller than a small screen, F01 revoke with two denied roots, default settings folder isolation); Swift under AddressSanitizer and ThreadSanitizer 18 passed in each; fuzzing for 60 s: `rules` 15,393,214 runs, `reducers` 702,501, `legacy_settings` 9,942,205, `grant_path` 8,230,384; 30 s after the A1–A5 fixes: 7,211,689; 124,421; 5,216,290; 3,528,588; 30 s on the final hardening code with the v2 rule names: 7,200,426; 104,906; 4,508,826; 3,209,949. No crash, no artifact, no sanitizer report. |
 
 ## Appendix A. Stage 0 probe sources
