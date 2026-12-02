@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -17,10 +18,29 @@ final class CustosAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let waiting = model.prepareForTermination { _ in
+        let scanning = model.isScanning
+        let jobs = model.outstandingScanJobs
+        let waiting = model.prepareForTermination { outcome in
+            Self.lifecycle.notice("quit outcome=\(outcome.logName, privacy: .public) outstandingScanJobs=\(self.model.outstandingScanJobs, privacy: .public)")
             sender.reply(toApplicationShouldTerminate: true)
         }
+        Self.lifecycle.notice("quit requested scanning=\(scanning, privacy: .public) outstandingScanJobs=\(jobs, privacy: .public) reply=\(waiting ? "terminateLater" : "terminateNow", privacy: .public)")
         return waiting ? .terminateLater : .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        Self.lifecycle.notice("will terminate outstandingScanJobs=\(self.model.outstandingScanJobs, privacy: .public)")
+    }
+
+    static let lifecycle = Logger(subsystem: "local.custos.macos", category: "lifecycle")
+}
+
+extension TerminationOutcome {
+    var logName: String {
+        switch self {
+        case .workersFinished: "workersFinished"
+        case .timedOut: "timedOutWithWorkersStillRunning"
+        }
     }
 }
 
