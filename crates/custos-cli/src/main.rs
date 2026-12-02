@@ -152,17 +152,45 @@ fn main() -> ExitCode {
             } else {
                 print_summary(&snapshot, &plan);
             }
-            let root_failed = snapshot.gaps.iter().any(|gap| {
-                matches!(
-                    gap,
-                    CoverageGap::RootUnavailable { .. } | CoverageGap::NotDirectory
-                )
-            });
-            if root_failed {
+            if snapshot.gaps.iter().any(root_was_not_scanned) {
                 ExitCode::FAILURE
             } else {
                 ExitCode::SUCCESS
             }
         }
+    }
+}
+
+fn root_was_not_scanned(gap: &CoverageGap) -> bool {
+    match gap {
+        CoverageGap::RootUnavailable { .. }
+        | CoverageGap::NotDirectory
+        | CoverageGap::ContainmentUnavailable => true,
+        CoverageGap::AccessDenied { .. }
+        | CoverageGap::UnreadableName { .. }
+        | CoverageGap::VolumeBoundary { .. }
+        | CoverageGap::DescentRefused { .. }
+        | CoverageGap::IdentityChanged { .. }
+        | CoverageGap::EntryBudget
+        | CoverageGap::DepthBudget
+        | CoverageGap::Cancelled
+        | CoverageGap::ListingFailed { .. }
+        | CoverageGap::WorkerFailed { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_root_fails_the_command() {
+        assert!(root_was_not_scanned(&CoverageGap::ContainmentUnavailable));
+        assert!(root_was_not_scanned(&CoverageGap::RootUnavailable { code: 13 }));
+        assert!(root_was_not_scanned(&CoverageGap::NotDirectory));
+        assert!(!root_was_not_scanned(&CoverageGap::EntryBudget));
+        assert!(!root_was_not_scanned(&CoverageGap::AccessDenied {
+            path: "locked".to_owned()
+        }));
     }
 }
