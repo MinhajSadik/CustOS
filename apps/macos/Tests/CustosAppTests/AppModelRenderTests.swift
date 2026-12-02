@@ -279,6 +279,100 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertNil(model.selectedSnapshot)
     }
 
+    private func waitUntilIdle(_ model: AppModel) async throws {
+        for _ in 0..<500 where model.isScanning || model.outstandingScanJobs > 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isScanning)
+        XCTAssertEqual(model.outstandingScanJobs, 0)
+    }
+
+    private func scan(_ model: AppModel, grant: Int64) async throws -> ScanSnapshot {
+        model.selectedGrantID = grant
+        model.scanSelected()
+        try await waitUntilIdle(model)
+        return try XCTUnwrap(model.snapshots[grant])
+    }
+
+    func testRevokingDuringALiveScanAndTwoDeniedRootsKeepCoverageHonest() async throws {
+        let state = try makeTemp()
+        let live = try largeTree()
+        try write("x", live.appendingPathComponent("project/.env"))
+        let deniedRoot = try makeTemp()
+        let partlyDenied = try makeTemp()
+        try write("x", partlyDenied.appendingPathComponent("open/readme"))
+        let locked = partlyDenied.appendingPathComponent("locked", isDirectory: true)
+        try write("x", locked.appendingPathComponent("secret"))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: deniedRoot.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: deniedRoot.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
+        }
+
+        let model = AppModel(stateDirectory: state)
+        model.addGrant(path: live.path)
+        let liveID = try XCTUnwrap(model.selectedGrantID)
+        model.addGrant(path: deniedRoot.path)
+        let deniedID = try XCTUnwrap(model.selectedGrantID)
+        model.addGrant(path: partlyDenied.path)
+        let partlyDeniedID = try XCTUnwrap(model.selectedGrantID)
+        XCTAssertEqual(model.grants.count, 3)
+        XCTAssertNil(model.requestError)
+
+        let denied = try await scan(model, grant: deniedID)
+        XCTAssertFalse(denied.isComplete)
+        XCTAssertEqual(denied.gaps.map(\.kind), ["rootUnavailable"])
+        XCTAssertEqual(denied.gaps.first?.code, 13)
+        XCTAssertTrue(model.statusLine.hasSuffix(", partial"), model.statusLine)
+
+        let partial = try await scan(model, grant: partlyDeniedID)
+        XCTAssertFalse(partial.isComplete)
+        XCTAssertEqual(partial.gaps.map(\.kind), ["accessDenied"])
+        XCTAssertEqual(partial.gaps.first?.path, "locked")
+        XCTAssertGreaterThanOrEqual(partial.visitedEntries, 4)
+        XCTAssertTrue(model.statusLine.hasSuffix(", partial"), model.statusLine)
+
+        let first = try await scan(model, grant: liveID)
+        XCTAssertTrue(first.isComplete)
+        let secret = try XCTUnwrap(model.plan(for: liveID)?.findings.first { $0.relativePath == "project/.env" })
+        model.exclude(finding: secret, grantID: liveID)
+        XCTAssertEqual(model.exclusions(for: liveID).count, 1)
+        let livePath = try XCTUnwrap(model.grants.first { $0.id == liveID }?.path)
+
+        model.selectedGrantID = liveID
+        model.scanSelected()
+        XCTAssertTrue(model.isScanning)
+        XCTAssertEqual(model.view.scanningGrantId, liveID)
+        model.revoke(id: liveID)
+        XCTAssertFalse(model.isScanning)
+        XCTAssertEqual(Set(model.grants.map(\.id)), [deniedID, partlyDeniedID])
+        XCTAssertNil(model.snapshots[liveID])
+        XCTAssertNil(model.plan(for: liveID))
+        XCTAssertTrue(model.exclusions(for: liveID).isEmpty)
+        let revokedAt = try XCTUnwrap(model.activity.first)
+        XCTAssertEqual(revokedAt.kind, "grantRevoked")
+        XCTAssertEqual(revokedAt.rootPath, livePath)
+
+        try await waitUntilIdle(model)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(model.snapshots[liveID])
+        XCTAssertEqual(model.activity.first, revokedAt)
+        XCTAssertFalse(model.activity.contains { $0.rootPath == livePath && $0.id > revokedAt.id })
+        XCTAssertEqual(model.snapshots[deniedID], denied)
+        XCTAssertEqual(model.snapshots[partlyDeniedID], partial)
+
+        model.selectedGrantID = liveID
+        model.scanSelected()
+        XCTAssertFalse(model.isScanning)
+        XCTAssertEqual(model.outstandingScanJobs, 0)
+
+        let reopened = AppModel(stateDirectory: state)
+        XCTAssertEqual(Set(reopened.grants.map(\.id)), [deniedID, partlyDeniedID])
+        XCTAssertTrue(reopened.exclusions(for: liveID).isEmpty)
+        XCTAssertTrue(reopened.activity.contains { $0.id == revokedAt.id && $0.kind == "grantRevoked" })
+    }
+
     func testCancellingFromTheModelLeavesNoResult() async throws {
         let state = try makeTemp()
         let tree = try makeTemp()
