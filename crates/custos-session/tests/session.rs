@@ -14,6 +14,7 @@ use custos_core::{
 use custos_platform::{MacPlatform, MacRoot};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform};
 use custos_session::{Session, SessionError};
+use custos_store::{ClassExclusion, OpenOutcome, Store};
 
 struct Slow(Duration);
 
@@ -458,6 +459,63 @@ fn class_exclusions_are_scoped_persistent_and_reversible() {
     assert_eq!(view.class_exclusions.len(), 1);
     assert_eq!(view.class_exclusions[0].grant_id, None);
     assert_eq!(view.class_exclusions[0].kind, "packageOrBuildDirectory");
+}
+
+#[test]
+fn a_stored_class_this_build_does_not_know_is_kept_and_hides_nothing() {
+    let folder = tempfile::tempdir().expect("state");
+    let tree = workspace();
+    let session = Session::open(MacPlatform::new(), folder.path());
+    let (grant, _) = session.add_grant(&path_of(&tree)).expect("grant");
+    session.scan(grant, &mut |_| {}).expect("scan");
+    let before = kinds(&session.plan(grant).expect("plan"));
+    drop(session);
+
+    let OpenOutcome::Ready {
+        mut store, mut state, ..
+    } = Store::open(folder.path(), 0)
+    else {
+        panic!("settings unavailable");
+    };
+    let future = state.allocate_id();
+    state.class_exclusions.push(ClassExclusion {
+        id: future,
+        grant_id: Some(grant),
+        kind: "futureKind".to_owned(),
+    });
+    store.save(&state).expect("save");
+    drop(store);
+
+    let session = Session::open(MacPlatform::new(), folder.path());
+    assert!(session.scan(grant, &mut |_| {}).expect("rescan").accepted);
+    let plan = session.plan(grant).expect("plan");
+    assert_eq!(plan.excluded_by_class, 0);
+    assert_eq!(kinds(&plan), before);
+    session
+        .add_class_exclusion(Some(grant), "databaseFile")
+        .expect("known class");
+    drop(session);
+
+    let reopened = Session::open(MacPlatform::new(), folder.path());
+    let view = reopened.view().expect("view");
+    assert!(
+        view.class_exclusions
+            .iter()
+            .any(|exclusion| exclusion.id == future && exclusion.kind == "futureKind")
+    );
+    assert!(
+        view.class_exclusions
+            .iter()
+            .any(|exclusion| exclusion.id != future && exclusion.kind == "databaseFile")
+    );
+    let view = reopened
+        .remove_class_exclusion(future)
+        .expect("an unrecognized class can still be removed");
+    assert!(
+        view.class_exclusions
+            .iter()
+            .all(|exclusion| exclusion.id != future)
+    );
 }
 
 #[test]
