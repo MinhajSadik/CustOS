@@ -64,8 +64,12 @@ final class AppModel {
     private let scanQueue = DispatchQueue(label: "custos.scan", qos: .userInitiated)
 
     static func defaultStateDirectory() -> URL? {
-        if let override = ProcessInfo.processInfo.environment["CUSTOS_STATE_DIR"], override.hasPrefix("/") {
+        let environment = ProcessInfo.processInfo.environment
+        if let override = environment["CUSTOS_STATE_DIR"], override.hasPrefix("/") {
             return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        if environment["CUSTOS_TEST_ISOLATION"] != nil || NSClassFromString("XCTestCase") != nil {
+            return nil
         }
         guard let base = try? FileManager.default.url(
             for: .applicationSupportDirectory,

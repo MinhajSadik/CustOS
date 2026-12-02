@@ -9,6 +9,25 @@ import XCTest
 final class AppModelRenderTests: XCTestCase {
     private var cleanup: [URL] = []
 
+    override class func setUp() {
+        super.setUp()
+        setenv("CUSTOS_TEST_ISOLATION", "1", 1)
+    }
+
+    func testDefaultSettingsFolderIsNeverTheRealOneUnderTest() throws {
+        let saved = ProcessInfo.processInfo.environment["CUSTOS_STATE_DIR"]
+        unsetenv("CUSTOS_STATE_DIR")
+        defer { if let saved { setenv("CUSTOS_STATE_DIR", saved, 1) } }
+        XCTAssertNil(AppModel.defaultStateDirectory())
+        let model = AppModel(stateDirectory: AppModel.defaultStateDirectory())
+        XCTAssertFalse(model.view.canPersist)
+        XCTAssertTrue(model.blockingError?.contains("nothing will be saved") ?? false)
+        let isolated = try makeTemp()
+        setenv("CUSTOS_STATE_DIR", isolated.path, 1)
+        XCTAssertEqual(AppModel.defaultStateDirectory()?.path, isolated.path)
+        unsetenv("CUSTOS_STATE_DIR")
+    }
+
     override func tearDown() async throws {
         for url in cleanup {
             try? FileManager.default.removeItem(at: url)

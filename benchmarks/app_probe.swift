@@ -8,6 +8,38 @@ struct ProcessSample {
     var cpuNanoseconds: UInt64
 }
 
+func realHomeDirectory() -> String {
+    guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir else { return NSHomeDirectory() }
+    return String(cString: directory)
+}
+
+func settingsFingerprint() -> [String] {
+    let root = realHomeDirectory() + "/Library/Application Support/Custos"
+    var lines: [String] = []
+    var paths = [root]
+    if let enumerator = FileManager.default.enumerator(atPath: root) {
+        for case let relative as String in enumerator {
+            paths.append(root + "/" + relative)
+        }
+    }
+    for path in paths.sorted() {
+        var info = stat()
+        if lstat(path, &info) == 0 {
+            lines.append("\(path) \(info.st_ino) \(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec) \(info.st_size) \(info.st_mode)")
+        } else {
+            lines.append("\(path) absent")
+        }
+    }
+    return lines
+}
+
+func makeSandbox() throws -> URL {
+    let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("custos-probe-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: sandbox.appendingPathComponent("home"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: sandbox.appendingPathComponent("state"), withIntermediateDirectories: true)
+    return sandbox
+}
+
 func uptimeNanoseconds() -> UInt64 {
     clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
 }
@@ -89,7 +121,14 @@ let executable = arguments[1]
 let launches = Int(arguments[2]) ?? 0
 let settle = UInt32(arguments[3]) ?? 10
 let idle = UInt32(arguments[4]) ?? 60
-var environment: [String: String] = [:]
+let sandbox = try makeSandbox()
+var environment: [String: String] = [
+    "HOME": sandbox.appendingPathComponent("home").path,
+    "CFFIXED_USER_HOME": sandbox.appendingPathComponent("home").path,
+    "CUSTOS_STATE_DIR": sandbox.appendingPathComponent("state").path,
+    "CUSTOS_TEST_ISOLATION": "1",
+]
+let fingerprintBefore = settingsFingerprint()
 for pair in arguments.dropFirst(5) {
     let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
     if parts.count == 2 { environment[parts[0]] = parts[1] }
@@ -134,7 +173,12 @@ if idle > 0 {
     stop(process)
 }
 
+let fingerprintAfter = settingsFingerprint()
+try? FileManager.default.removeItem(at: sandbox)
+let settingsUnchanged = fingerprintBefore == fingerprintAfter
+
 var report: [String: Any] = [
+    "realSettingsUnchanged": settingsUnchanged,
     "executable": executable,
     "launches": launches,
     "windowFailures": failures,
@@ -148,3 +192,7 @@ if !idleReport.isEmpty { report["idle"] = idleReport }
 let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted])
 FileHandle.standardOutput.write(data)
 FileHandle.standardOutput.write(Data("\n".utf8))
+if !settingsUnchanged {
+    FileHandle.standardError.write(Data("app-probe: the real Custos settings folder changed during the run\n".utf8))
+    exit(3)
+}

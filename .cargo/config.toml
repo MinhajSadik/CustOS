@@ -1,0 +1,2 @@
+[env]
+CUSTOS_TEST_ISOLATION = "1"

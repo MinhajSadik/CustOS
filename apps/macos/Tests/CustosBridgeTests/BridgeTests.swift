@@ -7,6 +7,11 @@ import XCTest
 final class BridgeTests: XCTestCase {
     private var cleanup: [URL] = []
 
+    override class func setUp() {
+        super.setUp()
+        setenv("CUSTOS_TEST_ISOLATION", "1", 1)
+    }
+
     override func tearDown() {
         for url in cleanup {
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)

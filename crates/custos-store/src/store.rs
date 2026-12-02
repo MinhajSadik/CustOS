@@ -14,6 +14,8 @@ pub const APPLICATION_ID: i64 = 0x4375_7374;
 pub const DATABASE_NAME: &str = "custos.sqlite3";
 pub const LEGACY_STATE_NAME: &str = "state.json";
 const LEGACY_MAXIMUM_BYTES: u64 = 16 * 1024 * 1024;
+const TEST_ISOLATION_VARIABLE: &str = "CUSTOS_TEST_ISOLATION";
+const PRODUCTION_SETTINGS_MARKER: &str = "/Library/Application Support/Custos";
 
 const SCHEMA: &str = "
 CREATE TABLE grants (
@@ -77,6 +79,23 @@ enum LegacyImport {
 
 fn system_code(error: &std::io::Error) -> i32 {
     error.raw_os_error().unwrap_or(0)
+}
+
+fn refuse_production_settings_when_isolated(directory: &Path) -> Result<(), String> {
+    if std::env::var_os(TEST_ISOLATION_VARIABLE).is_none() {
+        return Ok(());
+    }
+    let named = directory.to_string_lossy().contains(PRODUCTION_SETTINGS_MARKER);
+    let resolved = fs::canonicalize(directory)
+        .map(|path| path.to_string_lossy().contains(PRODUCTION_SETTINGS_MARKER))
+        .unwrap_or(false);
+    if named || resolved {
+        return Err(
+            "Test isolation is on, so Custos refused to open a settings folder under Library/Application Support."
+                .to_owned(),
+        );
+    }
+    Ok(())
 }
 
 fn prepare_directory(directory: &Path) -> Result<PathBuf, String> {
@@ -410,6 +429,7 @@ impl Store {
         directory: &Path,
         now_ms: i64,
     ) -> Result<(Store, PersistedState, Option<String>), String> {
+        refuse_production_settings_when_isolated(directory)?;
         let directory = prepare_directory(directory)?;
         let database_path = directory.join(DATABASE_NAME);
         prepare_database_file(&database_path)?;
@@ -753,6 +773,19 @@ mod tests {
             fs::read_to_string(temp.path().join(LEGACY_STATE_NAME)).expect("read"),
             legacy
         );
+    }
+
+    #[test]
+    fn isolated_runs_refuse_production_settings_folders() {
+        assert!(
+            std::env::var_os(TEST_ISOLATION_VARIABLE).is_some(),
+            "tests must run through cargo so that .cargo/config.toml enables test isolation"
+        );
+        let temp = tempfile::tempdir().expect("temp");
+        let production_shaped = temp.path().join("Library/Application Support/Custos");
+        let reason = refused(&production_shaped);
+        assert!(reason.contains("Test isolation is on"), "{reason}");
+        assert!(!production_shaped.exists());
     }
 
     #[test]
