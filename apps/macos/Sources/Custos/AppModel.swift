@@ -199,6 +199,14 @@ final class AppModel {
         return snapshots[selectedGrantID]
     }
 
+    var selectedCoverageSummary: String? {
+        guard let selectedGrantID, let snapshot = snapshots[selectedGrantID] else { return nil }
+        if plans[selectedGrantID]?.preview.validity == .outdated {
+            return "Outdated. Scan again before relying on these results."
+        }
+        return snapshot.isComplete ? "Complete for the granted folder, within the scan limits." : "Partial. Decisions below depend only on what was visited."
+    }
+
     func plan(for grantID: Int64) -> CleanupPlan? {
         plans[grantID] ?? (try? engine?.plan(grantID: grantID))
     }

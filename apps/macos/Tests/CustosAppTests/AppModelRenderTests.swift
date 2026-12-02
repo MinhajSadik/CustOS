@@ -348,6 +348,7 @@ final class AppModelRenderTests: XCTestCase {
         let scanned = try XCTUnwrap(model.plans[grantID])
         XCTAssertEqual(scanned.preview.validity, .current)
         XCTAssertEqual(scanned.preview.coverage, .complete)
+        XCTAssertEqual(model.selectedCoverageSummary, "Complete for the granted folder, within the scan limits.")
         XCTAssertNotNil(scanned.preview.notWatched)
         XCTAssertFalse(scanned.preview.executionEligible)
         let scansBefore = model.activity.filter { $0.kind == "scanFinished" }.count
@@ -366,6 +367,7 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertTrue(locked.preview.problems.contains { $0.code == "freshness.root-permissions-changed" })
         XCTAssertTrue(model.statusLine.hasSuffix("entries, outdated, scan again"), model.statusLine)
         XCTAssertFalse(model.statusLine.contains("complete"), model.statusLine)
+        XCTAssertEqual(model.selectedCoverageSummary, "Outdated. Scan again before relying on these results.")
         let revision = model.view.previewRevision
         let bitmap = try render(model, section: .cleanup)
         XCTAssertGreaterThan(bitmap.pixelsWide, 0)
@@ -418,6 +420,7 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertEqual(partial.gaps.first?.path, "locked")
         XCTAssertGreaterThanOrEqual(partial.visitedEntries, 4)
         XCTAssertTrue(model.statusLine.hasSuffix(", partial"), model.statusLine)
+        XCTAssertEqual(model.selectedCoverageSummary, "Partial. Decisions below depend only on what was visited.")
 
         let first = try await scan(model, grant: liveID)
         XCTAssertTrue(first.isComplete)

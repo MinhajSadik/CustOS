@@ -120,7 +120,7 @@ struct OverviewPane: View {
     private func coverage(_ snapshot: ScanSnapshot) -> some View {
         GroupBox("Coverage") {
             VStack(alignment: .leading, spacing: 6) {
-                Text(snapshot.isComplete ? "Complete for the granted folder, within the scan limits." : "Partial. Decisions below depend only on what was visited.")
+                Text(model.selectedCoverageSummary ?? "")
                 Text("Visited \(snapshot.visitedEntries) entries.")
                     .monospacedDigit()
                 ForEach(snapshot.notes, id: \.self) { note in
