@@ -36,6 +36,9 @@ public enum FindingKind: String, Codable, Hashable, Sendable {
     case claudeDirectory
     case codexDirectory
     case claudeScratchpad
+    case sourceControlLink
+    case backup
+    case syncRoot
 }
 
 public struct PlannedAction: Codable, Hashable, Sendable {

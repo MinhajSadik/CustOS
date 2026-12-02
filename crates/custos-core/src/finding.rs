@@ -59,6 +59,9 @@ pub enum FindingKind {
     ClaudeDirectory,
     CodexDirectory,
     ClaudeScratchpad,
+    SourceControlLink,
+    Backup,
+    SyncRoot,
 }
 
 impl FindingKind {
@@ -71,6 +74,9 @@ impl FindingKind {
             Self::ClaudeDirectory => "claudeDirectory",
             Self::CodexDirectory => "codexDirectory",
             Self::ClaudeScratchpad => "claudeScratchpad",
+            Self::SourceControlLink => "sourceControlLink",
+            Self::Backup => "backup",
+            Self::SyncRoot => "syncRoot",
         }
     }
 

@@ -6,10 +6,11 @@ use custos_core::{
 };
 use libfuzzer_sys::fuzz_target;
 
-const NAMES: [&str; 20] = [
+const NAMES: [&str; 28] = [
     ".git", "node_modules", ".env", ".claude", ".codex", "projects", "session.jsonl", "x.orphaned.jsonl",
     "scratchpad", "claude-501", "memory", "sessions", "archived_sessions", "file-history", "auth.json",
-    "history.jsonl", "cache.sqlite", "DerivedData", "src", "Ünïcødé",
+    "history.jsonl", "cache.sqlite", "DerivedData", "src", "Ünïcødé", "Library", "CloudStorage",
+    "Mobile Documents", ".dropbox", ".dropbox.cache", ".ODContainer-OneDrive", "2011-07-03-123456.backup", "a.bak",
 ];
 
 fuzz_target!(|data: &[u8]| {
@@ -19,7 +20,7 @@ fuzz_target!(|data: &[u8]| {
     let mut agents = AgentReducer::new(root);
     let mut totals = TotalsAccumulator::new();
     let root_entry = CatalogEntry {
-            sharing: custos_core::BlockSharing::default(),
+        sharing: custos_core::BlockSharing::default(),
         relative_path: String::new(),
         name: root.to_owned(),
         identity: FileIdentity { device: 1, inode: 1 },

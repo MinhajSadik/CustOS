@@ -4,7 +4,7 @@ use crate::contract::RULE_VERSION;
 use crate::coverage::ProcessObservation;
 use crate::finding::{Finding, FindingKind, LifecycleState, PlannedAction, Reason};
 use crate::model::{CatalogEntry, EntryKind};
-use crate::rules::{NameRule, ScratchpadRule};
+use crate::rules::{NameRule, PlaceRule, ProtectedPlace, ScratchpadRule};
 use crate::text::proper_ancestors;
 
 #[derive(Debug, Clone)]
@@ -25,7 +25,7 @@ impl FindingReducer {
 
     pub fn observe(&mut self, entry: &CatalogEntry) {
         if let Some((prefix, kind)) = self.owner_of(&entry.relative_path) {
-            let breaks_out = !kind.is_protected_owner() && is_protected_leaf(entry);
+            let breaks_out = !kind.is_protected_owner() && self.is_protected_leaf(entry);
             if !breaks_out {
                 let prefix = prefix.to_owned();
                 self.absorb(entry, &prefix);
@@ -87,6 +87,9 @@ impl FindingReducer {
                     "The name matches a database file. Contents were not read. The item stays protected.",
                 ),
             ),
+            _ if let Some(place) = self.place_of(entry) => {
+                (place.kind(), LifecycleState::Retained, place_reason(place))
+            }
             _ if is_directory && NameRule::review_directory(&entry.name).is_some() => (
                 FindingKind::PackageOrBuildDirectory,
                 LifecycleState::ReviewRequired,
@@ -119,6 +122,23 @@ impl FindingReducer {
         Some(new_finding(entry, kind, state, reason))
     }
 
+    fn place_of(&self, entry: &CatalogEntry) -> Option<ProtectedPlace> {
+        PlaceRule::classify(
+            &entry.relative_path,
+            &self.root_path,
+            &entry.name,
+            entry.kind == EntryKind::Directory,
+            entry.kind == EntryKind::Regular,
+        )
+    }
+
+    fn is_protected_leaf(&self, entry: &CatalogEntry) -> bool {
+        NameRule::protected_directory(&entry.name).is_some()
+            || NameRule::is_credential(&entry.name)
+            || (entry.kind == EntryKind::Regular && NameRule::is_database(&entry.name))
+            || self.place_of(entry).is_some()
+    }
+
     fn absorb(&mut self, entry: &CatalogEntry, prefix: &str) {
         let Some(finding) = self.findings.get_mut(prefix) else {
             return;
@@ -147,10 +167,45 @@ pub(crate) fn sort_findings(findings: &mut [Finding]) {
     });
 }
 
-fn is_protected_leaf(entry: &CatalogEntry) -> bool {
-    NameRule::protected_directory(&entry.name).is_some()
-        || NameRule::is_credential(&entry.name)
-        || (entry.kind == EntryKind::Regular && NameRule::is_database(&entry.name))
+fn place_reason(place: ProtectedPlace) -> Reason {
+    match place {
+        ProtectedPlace::GitLinkFile => Reason::new(
+            "protected.git-worktree",
+            "A .git file marks a linked Git worktree or a submodule checkout. The folder that holds it is a working tree and stays protected. Contents were not read.",
+        ),
+        ProtectedPlace::TimeMachineStore => Reason::new(
+            "protected.backup.time-machine",
+            "This is a Time Machine backup store. Backups stay protected. Manage them with Time Machine.",
+        ),
+        ProtectedPlace::TimeMachineBackup => Reason::new(
+            "protected.backup.time-machine",
+            "The name matches a Time Machine backup. Backups stay protected. Manage them with Time Machine.",
+        ),
+        ProtectedPlace::BackupCopy => Reason::new(
+            "protected.backup.copy",
+            "The name ends in .bak, which usually marks a backup copy. It may be the only copy of earlier data, so it stays protected. Contents were not read.",
+        ),
+        ProtectedPlace::FileProviderStorage => Reason::new(
+            "protected.sync-root.file-provider",
+            "macOS keeps cloud storage folders here, such as Dropbox and OneDrive. Files can be online-only placeholders or hold changes that have not uploaded yet, so this folder stays protected.",
+        ),
+        ProtectedPlace::ICloudContainers => Reason::new(
+            "protected.sync-root.icloud",
+            "This folder holds iCloud Drive and apps' iCloud documents. Files can be online-only placeholders or hold changes that have not uploaded yet, so this folder stays protected.",
+        ),
+        ProtectedPlace::DropboxRecord => Reason::new(
+            "protected.sync-root.dropbox",
+            "Dropbox keeps records about a Dropbox folder or shared folder here, so the folder that holds it is synced by Dropbox. Dropbox advises against deleting these records. It stays protected.",
+        ),
+        ProtectedPlace::DropboxCache => Reason::new(
+            "protected.sync-root.dropbox",
+            "This is Dropbox's cache for the folder that holds it, which is synced by Dropbox. Dropbox manages and clears this cache itself. It stays protected.",
+        ),
+        ProtectedPlace::OneDriveCache => Reason::new(
+            "protected.sync-root.onedrive",
+            "OneDrive keeps its sync cache here when it is set up on this volume. Microsoft says not to change this folder. It stays protected.",
+        ),
+    }
 }
 
 fn directory_reason(kind: FindingKind) -> Reason {
@@ -265,9 +320,102 @@ mod tests {
     #[test]
     fn directory_only_kinds_ignore_regular_files() {
         let mut reducer = FindingReducer::new("/root");
-        reducer.observe(&entry(".git", EntryKind::Regular, 1));
         reducer.observe(&entry("node_modules", EntryKind::Regular, 2));
+        reducer.observe(&entry("CloudStorage", EntryKind::Regular, 3));
+        reducer.observe(&entry("2011-07-03-123456.backup", EntryKind::Regular, 4));
         assert!(reducer.snapshot().is_empty());
+    }
+
+    #[test]
+    fn worktrees_backups_and_sync_roots_are_protected_with_a_reason() {
+        let mut reducer = FindingReducer::new("/Users/someone");
+        reducer.observe(&entry("work/feature", EntryKind::Directory, 1));
+        reducer.observe(&entry("work/feature/.git", EntryKind::Regular, 2));
+        reducer.observe(&entry("work/feature/src.rs", EntryKind::Regular, 3));
+        reducer.observe(&entry("notes.txt.bak", EntryKind::Regular, 4));
+        reducer.observe(&entry("Library", EntryKind::Directory, 5));
+        reducer.observe(&entry("Library/CloudStorage", EntryKind::Directory, 6));
+        reducer.observe(&entry("Library/CloudStorage/Dropbox", EntryKind::Directory, 7));
+        reducer.observe(&entry(
+            "Library/CloudStorage/Dropbox/node_modules",
+            EntryKind::Directory,
+            8,
+        ));
+        reducer.observe(&entry(
+            "Library/CloudStorage/Dropbox/a.bak",
+            EntryKind::Regular,
+            9,
+        ));
+        reducer.observe(&entry("Library/Mobile Documents", EntryKind::Directory, 10));
+        reducer.observe(&entry("Old/.dropbox.cache", EntryKind::Directory, 11));
+        reducer.observe(&entry("Old/.dropbox", EntryKind::Regular, 12));
+        reducer.observe(&entry("node_modules", EntryKind::Directory, 13));
+        reducer.observe(&entry("node_modules/dep/.git", EntryKind::Regular, 14));
+        reducer.observe(&entry("node_modules/dep/index.js.bak", EntryKind::Regular, 15));
+        let findings = reducer.snapshot();
+        let summary: Vec<(&str, FindingKind, &str)> = findings
+            .iter()
+            .map(|finding| {
+                (
+                    finding.relative_path.as_str(),
+                    finding.kind,
+                    finding.reasons[0].code.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "Library/CloudStorage",
+                    FindingKind::SyncRoot,
+                    "protected.sync-root.file-provider"
+                ),
+                (
+                    "Library/Mobile Documents",
+                    FindingKind::SyncRoot,
+                    "protected.sync-root.icloud"
+                ),
+                (
+                    "Old/.dropbox",
+                    FindingKind::SyncRoot,
+                    "protected.sync-root.dropbox"
+                ),
+                (
+                    "Old/.dropbox.cache",
+                    FindingKind::SyncRoot,
+                    "protected.sync-root.dropbox"
+                ),
+                (
+                    "node_modules",
+                    FindingKind::PackageOrBuildDirectory,
+                    "review.package-or-build-directory"
+                ),
+                (
+                    "node_modules/dep/.git",
+                    FindingKind::SourceControlLink,
+                    "protected.git-worktree"
+                ),
+                (
+                    "node_modules/dep/index.js.bak",
+                    FindingKind::Backup,
+                    "protected.backup.copy"
+                ),
+                ("notes.txt.bak", FindingKind::Backup, "protected.backup.copy"),
+                (
+                    "work/feature/.git",
+                    FindingKind::SourceControlLink,
+                    "protected.git-worktree"
+                ),
+            ]
+        );
+        assert_eq!(findings[0].item_count, 4);
+        for finding in &findings {
+            assert!(!finding.action.is_executable(), "{finding:?}");
+            if finding.kind != FindingKind::PackageOrBuildDirectory {
+                assert_eq!(finding.state, LifecycleState::Retained, "{finding:?}");
+            }
+        }
     }
 
     #[test]
