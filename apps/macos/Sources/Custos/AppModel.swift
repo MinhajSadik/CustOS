@@ -176,7 +176,7 @@ final class AppModel {
             self.lastTerminationOutcome = outcome
             finished(outcome)
         }
-        scanQueue.async {
+        scanQueue.async(flags: .barrier) {
             Task { @MainActor in reply(.workersFinished) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + terminationGrace) {

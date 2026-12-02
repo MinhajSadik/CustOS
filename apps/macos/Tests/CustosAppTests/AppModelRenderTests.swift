@@ -310,7 +310,8 @@ final class AppModelRenderTests: XCTestCase {
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
         }
 
-        let model = AppModel(stateDirectory: state)
+        let scanQueue = DispatchQueue(label: "custos.test.revoke")
+        let model = AppModel(stateDirectory: state, scanQueue: scanQueue)
         model.addGrant(path: live.path)
         let liveID = try XCTUnwrap(model.selectedGrantID)
         model.addGrant(path: deniedRoot.path)
@@ -341,11 +342,14 @@ final class AppModelRenderTests: XCTestCase {
         let livePath = try XCTUnwrap(model.grants.first { $0.id == liveID }?.path)
 
         model.selectedGrantID = liveID
+        scanQueue.suspend()
         model.scanSelected()
         XCTAssertTrue(model.isScanning)
         XCTAssertEqual(model.view.scanningGrantId, liveID)
+        XCTAssertEqual(model.outstandingScanJobs, 1)
         model.revoke(id: liveID)
         XCTAssertFalse(model.isScanning)
+        scanQueue.resume()
         XCTAssertEqual(Set(model.grants.map(\.id)), [deniedID, partlyDeniedID])
         XCTAssertNil(model.snapshots[liveID])
         XCTAssertNil(model.plan(for: liveID))
@@ -363,6 +367,7 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertEqual(model.snapshots[partlyDeniedID], partial)
 
         model.selectedGrantID = liveID
+        XCTAssertNil(model.selectedGrant)
         model.scanSelected()
         XCTAssertFalse(model.isScanning)
         XCTAssertEqual(model.outstandingScanJobs, 0)
