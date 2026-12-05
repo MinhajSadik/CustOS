@@ -1,12 +1,12 @@
 use serde::Serialize;
 
-use crate::contract::RULE_VERSION;
+use crate::contract::{MUTATION_ENABLED, RULE_VERSION};
 use crate::finding::{Finding, FindingKind, LifecycleState, PlannedAction, Reason};
 use crate::model::PathScope;
 use crate::preview::PreviewStatus;
 use crate::reducer::sort_findings;
 
-pub const PLAN_STATEMENT: &str = "No cleanup action is available. Custos has not qualified a disposable resource class or a safe move and restore. This preview does not change files.";
+pub const PLAN_STATEMENT: &str = "Go build-cache trim entries can be moved into recoverable same-volume custody through the session, CLI, or C ABI. A move does not free space. Purge is not available. Other classes stay non-executable.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanExclusions<'a> {
@@ -83,6 +83,13 @@ impl CleanupPlan {
     }
 
     pub fn blocked(mut finding: Finding) -> Finding {
+        if MUTATION_ENABLED
+            && finding.kind == FindingKind::GoBuildCacheEntry
+            && finding.state == LifecycleState::VerifiedDisposable
+        {
+            finding.action = PlannedAction::move_to_custody();
+            return finding;
+        }
         if finding.state == LifecycleState::VerifiedDisposable {
             finding.state = LifecycleState::ReviewRequired;
             finding.reasons.push(Reason::new(
@@ -195,7 +202,23 @@ mod tests {
                 .iter()
                 .all(|finding| !finding.action.is_executable())
         );
-        assert!(plan.statement.contains("does not change files"));
+        assert!(plan.statement.contains("Purge is not available"));
+        assert!(!plan.preview.execution_eligible);
+    }
+
+    #[test]
+    fn go_build_cache_entries_stay_executable_when_mutation_is_enabled() {
+        let findings = vec![finding(
+            "ab/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-a",
+            FindingKind::GoBuildCacheEntry,
+            LifecycleState::VerifiedDisposable,
+            42,
+        )];
+        let plan = make(&findings, &PlanExclusions::default());
+        assert_eq!(plan.executable_count, 1);
+        assert_eq!(plan.potentially_reclaimable_bytes, None);
+        assert_eq!(plan.findings[0].state, LifecycleState::VerifiedDisposable);
+        assert!(plan.findings[0].action.is_executable());
         assert!(!plan.preview.execution_eligible);
     }
 

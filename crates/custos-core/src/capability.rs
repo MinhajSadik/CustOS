@@ -33,9 +33,16 @@ impl Capability {
     }
 
     pub fn cleanup_actions() -> Self {
-        Self::unavailable(
-            "Cleanup actions",
-            "Moving, quarantining, and deleting are disabled until their safety checks pass.",
-        )
+        if crate::contract::MUTATION_ENABLED {
+            Self::available(
+                "Cleanup actions",
+                "Go build-cache trim entries can be moved into recoverable same-volume custody and restored. Purge stays disabled.",
+            )
+        } else {
+            Self::unavailable(
+                "Cleanup actions",
+                "Moving, quarantining, and deleting are disabled until their safety checks pass.",
+            )
+        }
     }
 }

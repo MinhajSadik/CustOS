@@ -13,8 +13,8 @@ use custos_core::{
 };
 use custos_platform::{MacPlatform, MacRoot};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform};
-use custos_session::{Session, SessionError};
-use custos_store::{ClassExclusion, OpenOutcome, Store};
+use custos_session::{MutationStatus, Session, SessionError};
+use custos_store::{ClassExclusion, CustodyState, OpenOutcome, Store};
 
 struct Slow(Duration);
 
@@ -689,4 +689,91 @@ fn a_scan_that_hits_its_budget_is_partial_not_complete() {
     assert_eq!(plan.preview.coverage, SnapshotCoverage::Partial);
     assert!(plan.preview.has_reason("freshness.partial"));
     assert!(!plan.preview.execution_eligible);
+}
+
+fn touch_mtime(path: &Path, stamp: &str) {
+    let status = std::process::Command::new("/usr/bin/touch")
+        .args(["-t", stamp])
+        .arg(path)
+        .status()
+        .expect("touch");
+    assert!(status.success(), "touch -t {stamp}");
+}
+
+fn go_cache_tree() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().expect("go cache");
+    let cache = temp.path().join("go-build");
+    fs::create_dir_all(&cache).expect("cache");
+    write(&cache.join("README"), "Go build cache");
+    write(&cache.join("trim.txt"), "0");
+    write(&cache.join("log.txt"), "");
+    for index in 0u8..=255 {
+        fs::create_dir_all(cache.join(format!("{index:02x}"))).expect("hex");
+    }
+    let old_name = format!("{}-a", "b".repeat(64));
+    let old_path = cache.join("ab").join(&old_name);
+    write(&old_path, "old-cache-bytes");
+    touch_mtime(&old_path, "202001010000");
+    temp
+}
+
+#[test]
+fn go_trim_entry_moves_into_custody_and_restores() {
+    let state = tempfile::tempdir().expect("state");
+    let tree = go_cache_tree();
+    let session = Session::open(MacPlatform::new(), state.path());
+    let (grant, _) = session.add_grant(&path_of(&tree)).expect("grant");
+    assert!(session.scan(grant, &mut |_| {}).expect("scan").accepted);
+    let plan = session.plan(grant).expect("plan");
+    assert!(plan.executable_count >= 1);
+    let finding = plan
+        .findings
+        .iter()
+        .find(|finding| finding.kind == FindingKind::GoBuildCacheEntry)
+        .expect("go finding")
+        .clone();
+    assert_eq!(finding.state, LifecycleState::VerifiedDisposable);
+    assert!(finding.action.is_executable());
+    let source = tree.path().join(&finding.relative_path);
+    assert!(source.is_file());
+
+    let moved = session
+        .move_finding(grant, &finding.id)
+        .expect("move");
+    assert_eq!(moved.status, MutationStatus::Moved);
+    let item_id = moved.custody_item_id.expect("item");
+    assert!(!source.exists());
+    let journal = custos_store::CustodyJournal::open_or_create(&state.path().join("custody-journal"))
+        .expect("journal");
+    let record = journal.get(item_id).expect("get").expect("row");
+    assert_eq!(record.state, CustodyState::CustodyConfirmed);
+    assert!(Path::new(&record.custody_parent).join(&record.custody_name).is_file());
+
+    let restored = session.restore_custody(item_id).expect("restore");
+    assert_eq!(restored.status, MutationStatus::Restored);
+    assert!(source.is_file());
+    assert_eq!(fs::read_to_string(&source).expect("read"), "old-cache-bytes");
+}
+
+#[test]
+fn replaced_go_entry_is_skipped_before_rename() {
+    let state = tempfile::tempdir().expect("state");
+    let tree = go_cache_tree();
+    let session = Session::open(MacPlatform::new(), state.path());
+    let (grant, _) = session.add_grant(&path_of(&tree)).expect("grant");
+    assert!(session.scan(grant, &mut |_| {}).expect("scan").accepted);
+    let finding = session
+        .plan(grant)
+        .expect("plan")
+        .findings
+        .into_iter()
+        .find(|finding| finding.kind == FindingKind::GoBuildCacheEntry)
+        .expect("go finding");
+    let source = tree.path().join(&finding.relative_path);
+    fs::remove_file(&source).expect("remove");
+    fs::write(&source, "replaced-after-scan").expect("replace");
+    let outcome = session.move_finding(grant, &finding.id).expect("move");
+    assert_eq!(outcome.status, MutationStatus::Skipped);
+    assert!(source.is_file());
+    assert_eq!(fs::read_to_string(&source).expect("read"), "replaced-after-scan");
 }

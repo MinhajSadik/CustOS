@@ -1,4 +1,4 @@
-pub const MUTATION_ENABLED: bool = false;
+pub const MUTATION_ENABLED: bool = true;
 pub const RULE_VERSION: &str = "custos.rules.v3";
 pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAXIMUM_DIRECTORY_WORKERS: usize = 2;

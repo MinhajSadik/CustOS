@@ -131,10 +131,14 @@ impl FindingKind {
 pub const MUTATION_NOT_QUALIFIED_CODE: &str = "action.unavailable.mutation-not-qualified";
 pub const MUTATION_NOT_QUALIFIED_DETAIL: &str = "Custos cannot move, quarantine, or delete this item. Safe mutation and recovery have not been qualified.";
 
+pub const MOVE_TO_CUSTODY_DETAIL: &str =
+    "Move this Go build-cache entry into recoverable custody on the same volume. A move does not free space.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlannedAction {
     Unavailable { reason: Reason },
+    Move,
 }
 
 impl PlannedAction {
@@ -144,15 +148,21 @@ impl PlannedAction {
         }
     }
 
+    pub fn move_to_custody() -> Self {
+        Self::Move
+    }
+
     pub fn is_executable(&self) -> bool {
         match self {
             Self::Unavailable { .. } => false,
+            Self::Move => true,
         }
     }
 
     pub fn explanation(&self) -> &str {
         match self {
             Self::Unavailable { reason } => &reason.detail,
+            Self::Move => MOVE_TO_CUSTODY_DETAIL,
         }
     }
 }

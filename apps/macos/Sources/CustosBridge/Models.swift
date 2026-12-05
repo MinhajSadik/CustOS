@@ -60,9 +60,13 @@ public enum FindingKind: String, Codable, Hashable, Sendable, CaseIterable {
 
 public struct PlannedAction: Codable, Hashable, Sendable {
     public var kind: String
-    public var reason: Reason
+    public var reason: Reason?
 
-    public var explanation: String { reason.detail }
+    public var explanation: String {
+        reason?.detail ?? "Move this item into recoverable custody on the same volume. A move does not free space."
+    }
+
+    public var isExecutable: Bool { kind == "move" }
 }
 
 public struct Finding: Codable, Hashable, Sendable, Identifiable {

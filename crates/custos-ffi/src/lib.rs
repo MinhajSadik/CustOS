@@ -54,8 +54,11 @@ impl From<SessionError> for Failure {
     fn from(error: SessionError) -> Self {
         let status = match error {
             SessionError::InvalidPath | SessionError::UnknownClass => CustosStatus::InvalidArgument,
-            SessionError::UnknownGrant | SessionError::UnknownExclusion => CustosStatus::NotFound,
-            SessionError::Poisoned => CustosStatus::Internal,
+            SessionError::UnknownGrant
+            | SessionError::UnknownExclusion
+            | SessionError::UnknownFinding
+            | SessionError::UnknownCustodyItem => CustosStatus::NotFound,
+            SessionError::Poisoned | SessionError::Mutation(_) => CustosStatus::Internal,
         };
         Self {
             status,
@@ -409,6 +412,34 @@ pub unsafe extern "C" fn custos_session_plan(
     out_json: *mut *mut c_char,
 ) -> CustosStatus {
     unsafe { respond(out_json, || encode(&session_ref(session)?.plan(grant_id)?)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn custos_session_move(
+    session: *const CustosSession,
+    grant_id: i64,
+    finding_id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> CustosStatus {
+    unsafe {
+        respond(out_json, || {
+            let finding_id = read_str(finding_id, "finding id")?;
+            encode(&session_ref(session)?.move_finding(grant_id, finding_id)?)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn custos_session_restore(
+    session: *const CustosSession,
+    custody_item_id: i64,
+    out_json: *mut *mut c_char,
+) -> CustosStatus {
+    unsafe {
+        respond(out_json, || {
+            encode(&session_ref(session)?.restore_custody(custody_item_id)?)
+        })
+    }
 }
 
 #[cfg(test)]

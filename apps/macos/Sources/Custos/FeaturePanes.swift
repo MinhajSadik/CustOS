@@ -9,7 +9,7 @@ struct CleanupPane: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Cleanup preview")
                 .font(.title2)
-            Text(model.build?.planStatement ?? "No cleanup action is available. This preview does not change files.")
+            Text(model.build?.planStatement ?? "Go build-cache trim entries can be moved into recoverable custody. Purge is not available.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let grant = model.selectedGrant {

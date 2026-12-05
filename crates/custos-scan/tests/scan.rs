@@ -667,7 +667,7 @@ fn touch_mtime(path: &Path, stamp: &str) {
 }
 
 #[test]
-fn go_build_cache_trim_entries_are_detected_and_never_executable() {
+fn go_build_cache_trim_entries_are_detected_and_plan_executable() {
     let temp = tempfile::tempdir().expect("root");
     let cache = temp.path().join("go-build");
     fs::create_dir_all(&cache).expect("cache");
@@ -725,7 +725,7 @@ fn go_build_cache_trim_entries_are_detected_and_never_executable() {
         format!("go-build/ab/{old_name}")
     );
     assert_eq!(go_findings[0].state, LifecycleState::VerifiedDisposable);
-    assert!(!go_findings[0].action.is_executable());
+    assert!(go_findings[0].action.is_executable());
 
     let plan = CleanupPlan::make(
         &snapshot.findings,
@@ -745,12 +745,17 @@ fn go_build_cache_trim_entries_are_detected_and_never_executable() {
         .iter()
         .find(|finding| finding.kind == FindingKind::GoBuildCacheEntry)
         .expect("planned go entry");
-    assert_eq!(planned.state, LifecycleState::ReviewRequired);
-    assert_eq!(plan.executable_count, 0);
-    assert!(plan
-        .findings
-        .iter()
-        .all(|finding| !finding.action.is_executable()));
+    assert_eq!(planned.state, LifecycleState::VerifiedDisposable);
+    assert!(planned.action.is_executable());
+    assert_eq!(plan.executable_count, 1);
+    assert!(plan.potentially_reclaimable_bytes.is_none());
+    assert!(!plan.preview.execution_eligible);
+    assert!(
+        plan.findings
+            .iter()
+            .filter(|finding| finding.kind != FindingKind::GoBuildCacheEntry)
+            .all(|finding| !finding.action.is_executable())
+    );
 
     platform.processes = ProcessObservation {
         go_name_observed: true,

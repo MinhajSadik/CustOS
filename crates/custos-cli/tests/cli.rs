@@ -17,11 +17,11 @@ fn custos(arguments: &[&str]) -> (bool, String) {
 }
 
 #[test]
-fn info_reports_that_mutation_is_disabled() {
+fn info_reports_that_mutation_is_enabled_for_go_custody() {
     let (ok, stdout) = custos(&["info", "--json"]);
     assert!(ok);
     let value: Value = serde_json::from_str(&stdout).expect("json");
-    assert_eq!(value["build"]["mutationEnabled"], false);
+    assert_eq!(value["build"]["mutationEnabled"], true);
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn scan_prints_a_read_only_preview_and_never_changes_files() {
     assert_eq!(value["plan"]["excludedCount"], 1);
     let (ok, text) = custos(&["scan", path]);
     assert!(ok);
-    assert!(text.contains("No cleanup action is available."));
+    assert!(text.contains("Purge is not available"));
     assert!(text.contains("[Protected] .env"));
     assert_eq!(walk(temp.path()), before);
     let (ok, _) = custos(&["scan", "/definitely/not/present/custos"]);

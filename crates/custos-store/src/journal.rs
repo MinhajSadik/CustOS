@@ -211,18 +211,76 @@ fn configure(connection: &Connection) -> Result<(), JournalError> {
     Ok(())
 }
 
+fn map_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustodyRecord> {
+    let state_text: String = row.get(1)?;
+    let state = CustodyState::parse(&state_text).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            1,
+            rusqlite::types::Type::Text,
+            Box::new(JournalError::Message(format!(
+                "unknown custody state {state_text}"
+            ))),
+        )
+    })?;
+    Ok(CustodyRecord {
+        id: row.get(0)?,
+        state,
+        source_parent: row.get(2)?,
+        source_name: row.get(3)?,
+        custody_parent: row.get(4)?,
+        custody_name: row.get(5)?,
+        fingerprint: FileFingerprint {
+            device: row.get::<_, i64>(6)? as u64,
+            inode: row.get::<_, i64>(7)? as u64,
+            size: row.get::<_, i64>(8)? as u64,
+            modified_at: row.get(9)?,
+        },
+        reason: row.get(10)?,
+        updated_at_ms: row.get(11)?,
+    })
+}
+
 impl CustodyJournal {
     pub fn create_disposable(directory: &Path) -> Result<Self, JournalError> {
         let (canonical, folder) = open_journal_directory(directory)?;
         create_exclusive_journal_file(&folder)?;
-        journal_still_regular(&folder)?;
+        Self::finish_new(canonical, &folder)
+    }
+
+    pub fn open_or_create(directory: &Path) -> Result<Self, JournalError> {
+        let (canonical, folder) = open_journal_directory(directory)?;
+        match rustix::fs::statat(&folder, JOURNAL_DATABASE_NAME, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
+                Err(JournalError::Message(
+                    "The custody journal is a symbolic link. Custos will not follow it.".to_owned(),
+                ))
+            }
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
+                Self::open_existing(canonical, &folder)
+            }
+            Ok(_) => Err(JournalError::Message(
+                "The custody journal is not a regular file. It was left unchanged.".to_owned(),
+            )),
+            Err(Errno::NOENT) => {
+                create_exclusive_journal_file(&folder)?;
+                Self::finish_new(canonical, &folder)
+            }
+            Err(errno) => Err(system_message(
+                "Custos could not check the custody journal",
+                errno,
+            )),
+        }
+    }
+
+    fn finish_new(canonical: PathBuf, folder: &OwnedFd) -> Result<Self, JournalError> {
+        journal_still_regular(folder)?;
         let path = canonical.join(JOURNAL_DATABASE_NAME);
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_NOFOLLOW
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_EXRESCODE;
         let mut connection = Connection::open_with_flags(&path, flags)?;
-        journal_still_regular(&folder)?;
+        journal_still_regular(folder)?;
         configure(&connection)?;
         let application_id: i64 = connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
         let user_version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -239,7 +297,28 @@ impl CustodyJournal {
         transaction.pragma_update(None, "application_id", JOURNAL_APPLICATION_ID)?;
         transaction.pragma_update(None, "user_version", JOURNAL_SCHEMA_VERSION)?;
         transaction.commit()?;
-        journal_still_regular(&folder)?;
+        journal_still_regular(folder)?;
+        Ok(Self { connection, path })
+    }
+
+    fn open_existing(canonical: PathBuf, folder: &OwnedFd) -> Result<Self, JournalError> {
+        journal_still_regular(folder)?;
+        let path = canonical.join(JOURNAL_DATABASE_NAME);
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_EXRESCODE;
+        let connection = Connection::open_with_flags(&path, flags)?;
+        journal_still_regular(folder)?;
+        configure(&connection)?;
+        let application_id: i64 = connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
+        let user_version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if application_id != JOURNAL_APPLICATION_ID || user_version != JOURNAL_SCHEMA_VERSION {
+            return Err(JournalError::Message(
+                "The custody journal is not a Custos custody journal. It was left unchanged."
+                    .to_owned(),
+            ));
+        }
         Ok(Self { connection, path })
     }
 
@@ -367,37 +446,26 @@ impl CustodyJournal {
                         device, inode, size, modified_at, reason, updated_at_ms
                  FROM custody_items WHERE id = ?1",
                 params![id],
-                |row| {
-                    let state_text: String = row.get(1)?;
-                    let state = CustodyState::parse(&state_text).ok_or_else(|| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            1,
-                            rusqlite::types::Type::Text,
-                            Box::new(JournalError::Message(format!(
-                                "unknown custody state {state_text}"
-                            ))),
-                        )
-                    })?;
-                    Ok(CustodyRecord {
-                        id: row.get(0)?,
-                        state,
-                        source_parent: row.get(2)?,
-                        source_name: row.get(3)?,
-                        custody_parent: row.get(4)?,
-                        custody_name: row.get(5)?,
-                        fingerprint: FileFingerprint {
-                            device: row.get::<_, i64>(6)? as u64,
-                            inode: row.get::<_, i64>(7)? as u64,
-                            size: row.get::<_, i64>(8)? as u64,
-                            modified_at: row.get(9)?,
-                        },
-                        reason: row.get(10)?,
-                        updated_at_ms: row.get(11)?,
-                    })
-                },
+                map_record,
             )
             .optional()
             .map_err(JournalError::from)
+    }
+
+    pub fn list_reconcilable(&self) -> Result<Vec<CustodyRecord>, JournalError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, state, source_parent, source_name, custody_parent, custody_name,
+                    device, inode, size, modified_at, reason, updated_at_ms
+             FROM custody_items
+             WHERE state IN ('planned', 'intent_recorded', 'custody_confirmed')
+             ORDER BY id ASC",
+        )?;
+        let rows = statement.query_map([], map_record)?;
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row?);
+        }
+        Ok(records)
     }
 
     fn set_state(

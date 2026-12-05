@@ -308,7 +308,7 @@ fn eligible_finding(entry: &CatalogEntry, root_path: &str) -> Finding {
         reasons: vec![Reason::new(
             "eligible.go-cache.trim",
             &format!(
-                "This regular file matches Go {PRODUCER_VERSION}'s trim set inside the verified build cache at {root_label}: one link, 64 hex digits ending in -a or -d, under a two-digit hex subdirectory, and older than five days plus one hour. No go process was observed. Eligibility is recorded only; Custos cannot move or delete it in this build."
+                "This regular file matches Go {PRODUCER_VERSION}'s trim set inside the verified build cache at {root_label}: one link, 64 hex digits ending in -a or -d, under a two-digit hex subdirectory, and older than five days plus one hour. No go process was observed."
             ),
         )],
         item_count: 1,
@@ -316,7 +316,7 @@ fn eligible_finding(entry: &CatalogEntry, root_path: &str) -> Finding {
         named_allocated_bytes: entry.allocated_bytes.unwrap_or(0),
         allocation_complete: entry.allocated_bytes.is_some(),
         shared_link: entry.link_count > 1,
-        action: PlannedAction::mutation_not_qualified(),
+        action: PlannedAction::move_to_custody(),
         identity: entry.identity,
         rule_version: RULE_VERSION.to_owned(),
     }
@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(finished.findings[0].relative_path, format!("go-build/ab/{eligible}"));
         assert_eq!(finished.findings[0].kind, FindingKind::GoBuildCacheEntry);
         assert_eq!(finished.findings[0].state, LifecycleState::VerifiedDisposable);
-        assert!(!finished.findings[0].action.is_executable());
+        assert!(finished.findings[0].action.is_executable());
     }
 
     #[test]

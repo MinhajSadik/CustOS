@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use custos_core::{
@@ -13,6 +13,8 @@ use custos_store::{
 };
 use serde::Serialize;
 
+use crate::mutation::{self, MutationOutcome};
+
 const SAVE_FAILED: &str = "Custos could not save settings and left the previous settings unchanged. Changes from now on are kept only until you quit.";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -25,8 +27,14 @@ pub enum SessionError {
     UnknownExclusion,
     #[error("Custos does not recognise that finding class.")]
     UnknownClass,
+    #[error("That custody item does not exist.")]
+    UnknownCustodyItem,
+    #[error("That finding is not in the current plan for the granted folder.")]
+    UnknownFinding,
     #[error("Custos stopped using its settings after an internal error. Quit and reopen the app.")]
     Poisoned,
+    #[error("{0}")]
+    Mutation(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -160,6 +168,7 @@ impl Inner {
 pub struct Session<P: ScanPlatform> {
     platform: P,
     budget: ScanBudget,
+    state_directory: Option<PathBuf>,
     inner: Mutex<Inner>,
 }
 
@@ -177,12 +186,25 @@ impl<P: ScanPlatform> Session<P> {
                 None,
             ),
         };
-        Self::with_parts(platform, store, state, blocking_error, notice)
+        let should_reconcile = store.is_some();
+        let session = Self::with_parts(
+            platform,
+            Some(state_directory.to_path_buf()),
+            store,
+            state,
+            blocking_error,
+            notice,
+        );
+        if should_reconcile {
+            let _ = mutation::reconcile_open_items(state_directory, now);
+        }
+        session
     }
 
     pub fn in_memory(platform: P, reason: &str) -> Self {
         Self::with_parts(
             platform,
+            None,
             None,
             PersistedState::default(),
             Some(reason.to_owned()),
@@ -192,6 +214,7 @@ impl<P: ScanPlatform> Session<P> {
 
     fn with_parts(
         platform: P,
+        state_directory: Option<PathBuf>,
         store: Option<Store>,
         state: PersistedState,
         blocking_error: Option<String>,
@@ -200,6 +223,7 @@ impl<P: ScanPlatform> Session<P> {
         Self {
             platform,
             budget: ScanBudget::read_only_default(),
+            state_directory,
             inner: Mutex::new(Inner {
                 store,
                 state,
@@ -565,5 +589,95 @@ impl<P: ScanPlatform> Session<P> {
             inner.persist();
         }
         Ok(Self::view_of(&inner))
+    }
+
+    pub fn move_finding(
+        &self,
+        grant_id: i64,
+        finding_id: &str,
+    ) -> Result<MutationOutcome, SessionError> {
+        let state_directory = self
+            .state_directory
+            .as_ref()
+            .ok_or_else(|| {
+                SessionError::Mutation(
+                    "Custody requires a settings folder. Open a session with a state directory."
+                        .to_owned(),
+                )
+            })?
+            .clone();
+        let plan = self.plan(grant_id)?;
+        let finding = plan
+            .findings
+            .iter()
+            .find(|finding| finding.id == finding_id)
+            .cloned()
+            .ok_or(SessionError::UnknownFinding)?;
+        let grant_path = self
+            .lock()?
+            .grant(grant_id)
+            .map(|grant| grant.path.clone())
+            .ok_or(SessionError::UnknownGrant)?;
+        let go_running = self.platform.processes().go_name_observed;
+        let now = self.platform.now_ms();
+        let outcome = mutation::move_go_entry(
+            &state_directory,
+            grant_id,
+            &grant_path,
+            &finding,
+            go_running,
+            now,
+        )?;
+        let mut inner = self.lock()?;
+        let summary = match outcome.status {
+            mutation::MutationStatus::Moved => format!(
+                "Moved {} into recoverable custody (item {}).",
+                finding.relative_path,
+                outcome.custody_item_id.unwrap_or(0)
+            ),
+            mutation::MutationStatus::Skipped => {
+                format!("Skipped move for {}: {}", finding.relative_path, outcome.detail)
+            }
+            mutation::MutationStatus::Refused => {
+                format!("Refused move for {}: {}", finding.relative_path, outcome.detail)
+            }
+            mutation::MutationStatus::Restored | mutation::MutationStatus::OccupiedIdentical => {
+                outcome.detail.clone()
+            }
+        };
+        inner.state.record_activity(
+            now,
+            "custodyMove",
+            &finding.relative_path,
+            &summary,
+        );
+        inner.invalidate_previews();
+        inner.persist();
+        Ok(outcome)
+    }
+
+    pub fn restore_custody(&self, item_id: i64) -> Result<MutationOutcome, SessionError> {
+        let state_directory = self
+            .state_directory
+            .as_ref()
+            .ok_or_else(|| {
+                SessionError::Mutation(
+                    "Custody requires a settings folder. Open a session with a state directory."
+                        .to_owned(),
+                )
+            })?
+            .clone();
+        let now = self.platform.now_ms();
+        let outcome = mutation::restore_item(&state_directory, item_id, now)?;
+        let mut inner = self.lock()?;
+        inner.state.record_activity(
+            now,
+            "custodyRestore",
+            &item_id.to_string(),
+            &outcome.detail,
+        );
+        inner.invalidate_previews();
+        inner.persist();
+        Ok(outcome)
     }
 }

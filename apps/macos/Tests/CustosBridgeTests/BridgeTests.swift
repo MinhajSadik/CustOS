@@ -36,15 +36,15 @@ final class BridgeTests: XCTestCase {
     func testInterfaceVersionAndBuildInfo() throws {
         XCTAssertEqual(CustosEngine.abiVersion, CustosEngine.expectedABIVersion)
         let build = try CustosEngine.buildInfo()
-        XCTAssertFalse(build.mutationEnabled)
+        XCTAssertTrue(build.mutationEnabled)
         XCTAssertEqual(build.ruleVersion, "custos.rules.v3")
         XCTAssertEqual(build.maximumDirectoryWorkers, 2)
-        XCTAssertTrue(build.planStatement.contains("does not change files"))
+        XCTAssertTrue(build.planStatement.contains("Purge is not available"))
         let host = try CustosEngine.hostFacts()
         XCTAssertFalse(host.operatingSystemVersion.isEmpty)
         let capabilities = try CustosEngine.capabilities()
         XCTAssertEqual(capabilities.first { $0.name == "Symbolic-link containment" }?.status, .available)
-        XCTAssertEqual(capabilities.first { $0.name == "Cleanup actions" }?.status, .unavailable)
+        XCTAssertEqual(capabilities.first { $0.name == "Cleanup actions" }?.status, .available)
         XCTAssertEqual(capabilities.first { $0.name == "Process names" }?.status, .available)
     }
 

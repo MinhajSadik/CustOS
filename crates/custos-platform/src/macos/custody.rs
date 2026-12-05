@@ -65,7 +65,7 @@ pub enum RestoreOutcome {
     OccupiedIdentical,
 }
 
-fn open_directory(path: &Path) -> Result<OwnedFd, CustodyError> {
+pub fn open_directory(path: &Path) -> Result<OwnedFd, CustodyError> {
     let canonical = std::fs::canonicalize(path).map_err(io_error)?;
     rustix::fs::open(
         &canonical,

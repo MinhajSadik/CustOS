@@ -1,6 +1,6 @@
 [package]
 name = "custos-cli"
-description = "Read-only command-line front end to the Custos core."
+description = "Command-line front end to the Custos core: inventory plus gated Go custody move/restore."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

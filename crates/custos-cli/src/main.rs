@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -7,14 +8,14 @@ use custos_core::{
     ScanSnapshot, SnapshotCoverage,
 };
 use custos_scan::{CancelToken, ScanPlatform, scan};
-use custos_session::BuildInfo;
+use custos_session::{BuildInfo, Session};
 use serde_json::json;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "custos",
     version,
-    about = "Read-only Custos inventory. It reads names, sizes, and identifiers, never file contents, and it never moves or deletes files."
+    about = "Custos inventory and gated Go build-cache custody. Metadata-only scans; never reads file contents; purge stays off."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -41,6 +42,24 @@ enum Command {
         exclude: Vec<String>,
         #[arg(long = "exclude-class", value_name = "FINDING_KIND", value_parser = parse_kind)]
         exclude_class: Vec<FindingKind>,
+    },
+    Move {
+        #[arg(long, value_name = "STATE_DIR")]
+        state_dir: String,
+        #[arg(long)]
+        grant: i64,
+        #[arg(long = "finding", value_name = "FINDING_ID")]
+        finding: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Restore {
+        #[arg(long, value_name = "STATE_DIR")]
+        state_dir: String,
+        #[arg(long = "item", value_name = "CUSTODY_ITEM_ID")]
+        item: i64,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -198,7 +217,60 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        Command::Move {
+            state_dir,
+            grant,
+            finding,
+            json,
+        } => {
+            let session = Session::open(custos_platform::native(), Path::new(&state_dir));
+            match session.move_finding(grant, &finding) {
+                Ok(outcome) => {
+                    print_mutation(&outcome, json);
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::Restore {
+            state_dir,
+            item,
+            json,
+        } => {
+            let session = Session::open(custos_platform::native(), Path::new(&state_dir));
+            match session.restore_custody(item) {
+                Ok(outcome) => {
+                    print_mutation(&outcome, json);
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
     }
+}
+
+fn print_mutation(outcome: &custos_session::MutationOutcome, json: bool) {
+    if json {
+        match serde_json::to_string(outcome) {
+            Ok(body) => println!("{body}"),
+            Err(_) => eprintln!("Custos could not encode the mutation outcome."),
+        }
+        return;
+    }
+    let status = match outcome.status {
+        custos_session::MutationStatus::Moved => "moved",
+        custos_session::MutationStatus::Restored => "restored",
+        custos_session::MutationStatus::OccupiedIdentical => "occupiedIdentical",
+        custos_session::MutationStatus::Skipped => "skipped",
+        custos_session::MutationStatus::Refused => "refused",
+    };
+    println!("{status}: {}", outcome.detail);
 }
 
 fn root_was_not_scanned(gap: &CoverageGap) -> bool {

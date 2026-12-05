@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(floor.max_depth(), 0);
         assert_eq!(ScanBudget::read_only_default().max_depth(), DEFAULT_SCAN_DEPTH);
         let mutation_enabled = MUTATION_ENABLED;
-        assert!(!mutation_enabled);
+        assert!(mutation_enabled);
     }
 
     #[test]
