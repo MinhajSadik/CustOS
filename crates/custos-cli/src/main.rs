@@ -61,6 +61,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    Custody {
+        #[arg(long, value_name = "STATE_DIR")]
+        state_dir: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn parse_kind(identifier: &str) -> Result<FindingKind, String> {
@@ -224,15 +230,25 @@ fn main() -> ExitCode {
             json,
         } => {
             let session = Session::open(custos_platform::native(), Path::new(&state_dir));
-            match session.move_finding(grant, &finding) {
-                Ok(outcome) => {
-                    print_mutation(&outcome, json);
-                    ExitCode::SUCCESS
+            match session.scan(grant, &mut |_| {}) {
+                Ok(outcome) if !outcome.accepted => {
+                    eprintln!("The scan was not kept, so nothing was moved.");
+                    ExitCode::FAILURE
                 }
                 Err(error) => {
                     eprintln!("{error}");
                     ExitCode::FAILURE
                 }
+                Ok(_) => match session.move_finding(grant, &finding) {
+                    Ok(outcome) => {
+                        print_mutation(&outcome, json);
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                },
             }
         }
         Command::Restore {
@@ -244,6 +260,38 @@ fn main() -> ExitCode {
             match session.restore_custody(item) {
                 Ok(outcome) => {
                     print_mutation(&outcome, json);
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::Custody { state_dir, json } => {
+            let session = Session::open(custos_platform::native(), Path::new(&state_dir));
+            match session.list_custody() {
+                Ok(items) => {
+                    if json {
+                        match serde_json::to_string(&items) {
+                            Ok(body) => println!("{body}"),
+                            Err(_) => eprintln!("Custos could not encode the custody list."),
+                        }
+                    } else if items.is_empty() {
+                        println!("No custody items.");
+                    } else {
+                        for item in items {
+                            println!(
+                                "{} [{}] {}/{} -> {}/{}",
+                                item.id,
+                                item.state.as_str(),
+                                item.source_parent,
+                                item.source_name,
+                                item.custody_parent,
+                                item.custody_name
+                            );
+                        }
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(error) => {

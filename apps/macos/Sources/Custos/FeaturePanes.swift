@@ -39,8 +39,8 @@ struct CleanupPane: View {
                     TableColumn("Logical") { finding in
                         Text(ByteText.binary(finding.namedLogicalBytes)).monospacedDigit()
                     }
-                    TableColumn("Action") { _ in
-                        Text("Unavailable")
+                    TableColumn("Action") { finding in
+                        Text(finding.action.isExecutable ? "Move to custody" : "Unavailable")
                     }
                 }
                 .frame(minHeight: 240)
@@ -351,8 +351,10 @@ struct SettingsPane: View {
                         Text("Shared core: Rust, interface version \(CustosEngine.abiVersion)")
                             .font(.body.monospaced())
                         Text("Core features work offline. There is no account and no network service in this build.")
-                        Text("Cleanup execution, scheduling, and automatic deletion are off. They stay off until their safety checks pass.")
-                        Text("Recovery of quarantined files is not available yet, because this build does not quarantine anything.")
+                        Text(model.build?.mutationEnabled == true
+                            ? "Go build-cache trim entries can be moved into recoverable custody through the session, CLI, or C ABI. The Mac window has no Move button yet. Purge and unattended cleanup stay off."
+                            : "Cleanup execution, scheduling, and automatic deletion are off.")
+                        Text("Held custody items can be restored through the CLI or C ABI. Retention UI is not in this window yet.")
                         Button("Clear Activity") { model.clearActivity() }
                             .disabled(!model.isAvailable)
                     }

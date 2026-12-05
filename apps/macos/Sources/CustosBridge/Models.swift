@@ -325,6 +325,51 @@ public struct BuildInfo: Codable, Hashable, Sendable {
     public var planStatement: String
 }
 
+public enum MutationStatus: String, Codable, Hashable, Sendable {
+    case moved
+    case restored
+    case occupiedIdentical
+    case skipped
+    case refused
+}
+
+public struct MutationOutcome: Codable, Hashable, Sendable {
+    public var status: MutationStatus
+    public var custodyItemId: Int64?
+    public var findingId: String?
+    public var detail: String
+}
+
+public enum CustodyState: String, Codable, Hashable, Sendable {
+    case planned
+    case intentRecorded
+    case custodyConfirmed
+    case restored
+    case occupiedIdentical
+    case skipped
+    case refused
+    case unresolved
+}
+
+public struct CustodyRecord: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var state: CustodyState
+    public var sourceParent: String
+    public var sourceName: String
+    public var custodyParent: String
+    public var custodyName: String
+    public var fingerprint: FileFingerprint
+    public var reason: String?
+    public var updatedAtMs: Int64
+}
+
+public struct FileFingerprint: Codable, Hashable, Sendable {
+    public var device: UInt64
+    public var inode: UInt64
+    public var size: UInt64
+    public var modifiedAt: Int64
+}
+
 public enum CapabilityStatus: String, Codable, Hashable, Sendable {
     case available
     case unavailable

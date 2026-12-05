@@ -442,5 +442,13 @@ pub unsafe extern "C" fn custos_session_restore(
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn custos_session_list_custody(
+    session: *const CustosSession,
+    out_json: *mut *mut c_char,
+) -> CustosStatus {
+    unsafe { respond(out_json, || encode(&session_ref(session)?.list_custody()?)) }
+}
+
 #[cfg(test)]
 mod tests;

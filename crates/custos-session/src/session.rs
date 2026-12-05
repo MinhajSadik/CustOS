@@ -680,4 +680,19 @@ impl<P: ScanPlatform> Session<P> {
         inner.persist();
         Ok(outcome)
     }
+
+    pub fn list_custody(&self) -> Result<Vec<custos_store::CustodyRecord>, SessionError> {
+        let state_directory = self
+            .state_directory
+            .as_ref()
+            .ok_or_else(|| {
+                SessionError::Mutation(
+                    "Custody requires a settings folder. Open a session with a state directory."
+                        .to_owned(),
+                )
+            })?
+            .clone();
+        let journal = mutation::open_journal(&state_directory)?;
+        journal.list_all().map_err(|error| SessionError::Mutation(error.to_string()))
+    }
 }

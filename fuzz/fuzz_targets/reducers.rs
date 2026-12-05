@@ -102,9 +102,22 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(plan.excluded_by_path + plan.excluded_by_class, plan.excluded_count);
     assert!(plan.findings.iter().all(|finding| !exclusions.kinds.contains(&finding.kind)));
     assert!(!plan.preview.execution_eligible);
-    assert_eq!(plan.executable_count, 0);
     assert_eq!(plan.potentially_reclaimable_bytes, None);
-    assert!(plan.findings.iter().all(|finding| !finding.action.is_executable()));
-    assert!(plan.findings.iter().all(|finding| finding.state != LifecycleState::VerifiedDisposable));
+    assert_eq!(
+        plan.executable_count,
+        plan.findings
+            .iter()
+            .filter(|finding| finding.action.is_executable())
+            .count() as u64
+    );
+    assert!(plan.findings.iter().all(|finding| {
+        if finding.kind == FindingKind::GoBuildCacheEntry
+            && finding.state == LifecycleState::VerifiedDisposable
+        {
+            finding.action.is_executable()
+        } else {
+            !finding.action.is_executable() && finding.state != LifecycleState::VerifiedDisposable
+        }
+    }));
     assert_eq!(plan.findings.len() as u64 + plan.excluded_count, findings.len() as u64);
 });

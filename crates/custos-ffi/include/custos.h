@@ -94,3 +94,5 @@ enum CustosStatus custos_session_move(const struct CustosSession *session,
 enum CustosStatus custos_session_restore(const struct CustosSession *session,
                                          int64_t custody_item_id,
                                          char **out_json);
+
+enum CustosStatus custos_session_list_custody(const struct CustosSession *session, char **out_json);

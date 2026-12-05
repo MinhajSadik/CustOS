@@ -1,8 +1,8 @@
 # Custos
 
-Custos is a local-first desktop application for seeing what is using disk space and which supported AI-agent files are present. It does not require an account. The current build inventories folders you choose. It does not move or delete files.
+Custos is a local-first desktop application for seeing what is using disk space and which supported AI-agent files are present. It does not require an account. The current build inventories folders you choose. Under DEC-SAFE-003, Go build-cache trim entries can be moved into recoverable same-volume custody through the session, CLI, or C ABI (verified on temp GOCACHE fixtures). Purge, unattended cleanup, and a Mac Move button are not in this build. A live move of the owner's real `GOCACHE` stays deferred.
 
-The approved longer-term direction, recorded on 5 December 2026 in [docs/requirements.md](docs/requirements.md) section 39, adds qualified cleanup, AI-agent and developer cleanup, application inventory, a storage analyzer, background and permission reporting, and recoverable automation. Those capabilities are not in this build. The Mac window still uses the system appearance. No separate visual design is approved.
+The approved longer-term direction, recorded on 5 December 2026 in [docs/requirements.md](docs/requirements.md) section 39, adds broader qualified cleanup, AI-agent and developer cleanup, application inventory, a storage analyzer, background and permission reporting, and recoverable automation. Those capabilities beyond the gated Go path are not in this build. The Mac window still uses the system appearance. No separate visual design is approved.
 
 Custos is built as a shared Rust core with a native user interface on each operating system. The macOS app is SwiftUI and AppKit and calls the core through a small C interface. Windows (WinUI 3) and Linux (GTK 4) shells are planned on the same core.
 
@@ -12,13 +12,13 @@ Product requirements, architecture decisions, evidence, and the roadmap are in [
 
 | Path | Contents |
 |---|---|
-| `crates/custos-core` | Domain model, rules, and the read-only cleanup plan. No I/O. |
+| `crates/custos-core` | Domain model, rules, and the cleanup plan. No I/O. |
 | `crates/custos-scan` | Bounded, cancellable scan coordinator. |
-| `crates/custos-platform` | macOS adapter (directory listing, volume, host, and process probes). |
-| `crates/custos-store` | SQLite settings store and the one-time import of the 0.1 `state.json`. |
-| `crates/custos-session` | Application service shared by every native shell. |
+| `crates/custos-platform` | macOS adapter (directory listing, volume, host, process probes, custody rename). |
+| `crates/custos-store` | SQLite settings store, one-time import of the 0.1 `state.json`, and the disposable custody journal. |
+| `crates/custos-session` | Application service shared by every native shell, including gated Go custody. |
 | `crates/custos-ffi` | C interface (`include/custos.h`) built as a static library. |
-| `crates/custos-cli` | Read-only `custos` command-line tool. |
+| `crates/custos-cli` | `custos` command-line tool (scan, move, restore, custody). |
 | `apps/macos` | Swift package with the SwiftUI app, the Swift bridge, and their tests. |
 | `benchmarks` | Benchmark tree generator, scan and app-launch harnesses, and the Stage 0 probes. |
 | `fuzz` | cargo-fuzz targets. |
@@ -97,9 +97,9 @@ The script builds a universal (Apple silicon and Intel) release of the core and 
 
 Closing the window keeps Custos running in the menu bar. Open the window again from the menu bar item, the Window menu, or the Dock; it shows the same folders and scan results. Quit Custos from the menu bar item or with Command-Q. A running scan is cancelled, and the app waits up to three seconds for it to finish before exiting. Custos never scans in the background on its own.
 
-The Cleanup section is a read-only preview. Exclude hides one item; Exclude Class hides every finding of the selected finding's kind, in this folder or, if you choose it, in all folders. Exclusions only hide rows from the preview: storage totals and the inventory still include them, protected items stay protected, and nothing becomes removable. Settings lists class exclusions with a Remove button. The preview status says which scan it matches and whether it is complete, partial, or outdated, for example after the folder's permissions or access control list changed or it was replaced. The Overview and the menu bar status line also say when the results are outdated. Custos does not watch folders, so changes inside a folder appear only after the next scan; Check Again re-reads the folder and agent processes without rescanning.
+The Cleanup section is a preview. Go trim-eligible findings can show a move action; the Mac window does not yet offer a Move button. Exclude hides one item; Exclude Class hides every finding of the selected finding's kind, in this folder or, if you choose it, in all folders. Exclusions only hide rows from the preview: storage totals and the inventory still include them, and protected items stay protected. Settings lists class exclusions with a Remove button. The preview status says which scan it matches and whether it is complete, partial, or outdated. Custos does not watch folders, so changes inside a folder appear only after the next scan; Check Again re-reads the folder and agent processes without rescanning.
 
-Settings are stored in `~/Library/Application Support/Custos/custos.sqlite3` (schema 2; earlier builds refuse to open it and leave it unchanged). On first launch, settings from Custos 0.1 (`state.json` in the same folder) are imported once; `state.json` is only read and is left in place, so deleting `custos.sqlite3` imports it again. Set `CUSTOS_STATE_DIR` to an absolute path to use a different folder; for tests and experiments use `scripts/isolated-run.sh` instead, which also checks that the real folder did not change.
+Settings are stored in `~/Library/Application Support/Custos/custos.sqlite3` (schema 2; earlier builds refuse to open it and leave it unchanged). The disposable custody journal lives beside it under `custody-journal/` and held files under `custody/{grant_id}/` (not merged into the settings database). On first launch, settings from Custos 0.1 (`state.json` in the same folder) are imported once; `state.json` is only read and is left in place. Set `CUSTOS_STATE_DIR` to an absolute path to use a different folder; for tests and experiments use `scripts/isolated-run.sh` instead.
 
 ## Command line
 
@@ -107,9 +107,19 @@ Settings are stored in `~/Library/Application Support/Custos/custos.sqlite3` (sc
 cargo run -p custos-cli --release -- scan ~/Projects
 ```
 
-`custos scan PATH --json` prints the scan and the read-only cleanup preview as JSON. `--exclude-class FINDING_KIND` (for example `--exclude-class packageOrBuildDirectory`) hides a class from the preview; names are the stable identifiers in the JSON `kind` field, not display titles. `custos info` prints the build and host facts. The tool never changes files, and it exits with failure when the folder could not be scanned at all.
+`custos scan PATH --json` prints the scan and the cleanup preview as JSON. `--exclude-class FINDING_KIND` (for example `--exclude-class packageOrBuildDirectory`) hides a class from the preview; names are the stable identifiers in the JSON `kind` field, not display titles. `custos info` prints the build and host facts.
 
-A scan reports logical, unique, and allocated bytes, plus two APFS facts per unique file: the bytes no clone or snapshot shares (unshared allocated bytes) and whether the file may share blocks. When the volume does not report them, the count of unreported files is shown next to the value. None of these numbers is space Custos can reclaim. Items whose names or layout match source control, credentials, databases, Claude Code or Codex state, linked Git worktrees, Time Machine and `.bak` backups, or iCloud, Dropbox, OneDrive, and other cloud-storage folders are marked protected with a reason. Nothing can be cleaned up in this build.
+Gated Go custody (requires a settings folder that already has a grant and scan):
+
+```sh
+custos move --state-dir "$CUSTOS_STATE_DIR" --grant ID --finding FINDING_ID --json
+custos custody --state-dir "$CUSTOS_STATE_DIR" --json
+custos restore --state-dir "$CUSTOS_STATE_DIR" --item CUSTODY_ITEM_ID --json
+```
+
+Moves are same-volume only, bind to device/inode/size/mtime, and never purge. The tool exits with failure when a scan root could not be opened at all.
+
+A scan reports logical, unique, and allocated bytes, plus two APFS facts per unique file: the bytes no clone or snapshot shares (unshared allocated bytes) and whether the file may share blocks. A custody move alone does not free space. Items whose names or layout match source control, credentials, databases, Claude Code or Codex state, linked Git worktrees, Time Machine and `.bak` backups, or iCloud, Dropbox, OneDrive, and other cloud-storage folders are marked protected with a reason.
 
 ## Benchmarks
 

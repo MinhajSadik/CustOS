@@ -5,6 +5,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
+use serde::Serialize;
 use thiserror::Error;
 
 use custos_core::FileFingerprint;
@@ -30,7 +31,8 @@ CREATE TABLE custody_items (
 ) STRICT;
 ";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum CustodyState {
     Planned,
     IntentRecorded,
@@ -43,7 +45,7 @@ pub enum CustodyState {
 }
 
 impl CustodyState {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Planned => "planned",
             Self::IntentRecorded => "intent_recorded",
@@ -71,7 +73,8 @@ impl CustodyState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CustodyRecord {
     pub id: i64,
     pub state: CustodyState,
@@ -453,13 +456,22 @@ impl CustodyJournal {
     }
 
     pub fn list_reconcilable(&self) -> Result<Vec<CustodyRecord>, JournalError> {
-        let mut statement = self.connection.prepare(
+        self.list_where("state IN ('planned', 'intent_recorded', 'custody_confirmed')")
+    }
+
+    pub fn list_all(&self) -> Result<Vec<CustodyRecord>, JournalError> {
+        self.list_where("1 = 1")
+    }
+
+    fn list_where(&self, predicate: &str) -> Result<Vec<CustodyRecord>, JournalError> {
+        let sql = format!(
             "SELECT id, state, source_parent, source_name, custody_parent, custody_name,
                     device, inode, size, modified_at, reason, updated_at_ms
              FROM custody_items
-             WHERE state IN ('planned', 'intent_recorded', 'custody_confirmed')
-             ORDER BY id ASC",
-        )?;
+             WHERE {predicate}
+             ORDER BY id ASC"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
         let rows = statement.query_map([], map_record)?;
         let mut records = Vec::new();
         for row in rows {

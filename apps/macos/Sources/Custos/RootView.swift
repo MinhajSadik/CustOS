@@ -77,9 +77,9 @@ struct OverviewPane: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Read-only inventory")
+            Text("Inventory")
                 .font(.title2)
-            Text("This version lists what is in the folders you grant. It cannot move, quarantine, or delete files.")
+            Text("This version lists what is in the folders you grant. Go build-cache trim entries can be moved into recoverable custody through the CLI or C ABI. Purge stays off.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

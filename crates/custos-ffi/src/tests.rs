@@ -401,6 +401,96 @@ fn cancel_after_begin_discards_the_run_and_stale_tickets_are_refused() {
     }
 }
 
+fn touch_mtime(path: &std::path::Path, stamp: &str) {
+    let status = std::process::Command::new("/usr/bin/touch")
+        .args(["-t", stamp])
+        .arg(path)
+        .status()
+        .expect("touch");
+    assert!(status.success(), "touch -t {stamp}");
+}
+
+fn write_go_cache(root: &std::path::Path) {
+    let cache = root.join("go-build");
+    fs::create_dir_all(&cache).expect("cache");
+    fs::write(cache.join("README"), "Go build cache").expect("readme");
+    fs::write(cache.join("trim.txt"), "0").expect("trim");
+    fs::write(cache.join("log.txt"), "").expect("log");
+    for index in 0u8..=255 {
+        fs::create_dir_all(cache.join(format!("{index:02x}"))).expect("hex");
+    }
+    let old_name = format!("{}-a", "b".repeat(64));
+    let old_path = cache.join("ab").join(&old_name);
+    fs::write(&old_path, "old-cache-bytes").expect("entry");
+    touch_mtime(&old_path, "202001010000");
+}
+
+#[test]
+fn go_trim_entry_moves_and_restores_through_the_c_abi() {
+    let state = tempfile::tempdir().expect("state");
+    let tree = tempfile::tempdir().expect("tree");
+    write_go_cache(tree.path());
+    let session = open(state.path());
+    let mut json = ptr::null_mut();
+    unsafe {
+        let path = c(tree.path().to_str().expect("utf8"));
+        assert_eq!(
+            custos_session_add_grant(session, path.as_ptr(), &raw mut json),
+            CustosStatus::Ok
+        );
+        let grant = take(json)["grantId"].as_i64().expect("grant");
+        assert_eq!(
+            custos_session_scan(session, grant, None, ptr::null_mut(), &raw mut json),
+            CustosStatus::Ok
+        );
+        take(json);
+        assert_eq!(
+            custos_session_plan(session, grant, &raw mut json),
+            CustosStatus::Ok
+        );
+        let plan = take(json);
+        assert!(plan["executableCount"].as_u64().expect("count") >= 1);
+        let finding = plan["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .find(|finding| finding["kind"] == "goBuildCacheEntry")
+            .expect("go finding");
+        let finding_id = finding["id"].as_str().expect("id").to_owned();
+        let relative = finding["relativePath"].as_str().expect("path").to_owned();
+        let source = tree.path().join(&relative);
+        assert!(source.is_file());
+
+        let finding_c = c(&finding_id);
+        assert_eq!(
+            custos_session_move(session, grant, finding_c.as_ptr(), &raw mut json),
+            CustosStatus::Ok
+        );
+        let moved = take(json);
+        assert_eq!(moved["status"], "moved");
+        let item = moved["custodyItemId"].as_i64().expect("item");
+        assert!(!source.exists());
+
+        assert_eq!(
+            custos_session_list_custody(session, &raw mut json),
+            CustosStatus::Ok
+        );
+        let listed = take(json);
+        assert_eq!(listed.as_array().expect("list").len(), 1);
+        assert_eq!(listed[0]["id"], item);
+        assert_eq!(listed[0]["state"], "custodyConfirmed");
+
+        assert_eq!(
+            custos_session_restore(session, item, &raw mut json),
+            CustosStatus::Ok
+        );
+        let restored = take(json);
+        assert_eq!(restored["status"], "restored");
+        assert!(source.is_file());
+        custos_session_free(session);
+    }
+}
+
 #[test]
 fn panics_inside_a_request_become_a_status() {
     let mut json = ptr::null_mut();

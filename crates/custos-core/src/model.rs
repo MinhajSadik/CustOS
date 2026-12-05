@@ -13,6 +13,7 @@ pub struct FileIdentity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileFingerprint {
     pub device: u64,
     pub inode: u64,

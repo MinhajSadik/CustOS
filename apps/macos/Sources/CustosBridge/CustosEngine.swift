@@ -136,6 +136,21 @@ public final class CustosEngine: @unchecked Sendable {
         try request(CleanupPlan.self) { custos_session_plan(handle, grantID, $0) }
     }
 
+    public func moveFinding(grantID: Int64, findingID: String) throws -> MutationOutcome {
+        let findingID = try Self.checkedText(findingID, "finding id")
+        return try request(MutationOutcome.self) { out in
+            findingID.withCString { custos_session_move(handle, grantID, $0, out) }
+        }
+    }
+
+    public func restoreCustody(itemID: Int64) throws -> MutationOutcome {
+        try request(MutationOutcome.self) { custos_session_restore(handle, itemID, $0) }
+    }
+
+    public func listCustody() throws -> [CustodyRecord] {
+        try request([CustodyRecord].self) { custos_session_list_custody(handle, $0) }
+    }
+
     public func beginScan(grantID: Int64) throws -> ScanStarted {
         try request(ScanStarted.self) { custos_session_begin_scan(handle, grantID, $0) }
     }
