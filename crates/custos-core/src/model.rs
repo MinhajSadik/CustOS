@@ -61,6 +61,7 @@ pub struct CatalogEntry {
     pub logical_bytes: i64,
     pub allocated_bytes: Option<i64>,
     pub link_count: u64,
+    pub modified_at: Option<i64>,
     pub depth: u32,
     pub sharing: BlockSharing,
 }
@@ -223,6 +224,7 @@ mod tests {
             logical_bytes: logical,
             allocated_bytes: allocated,
             link_count: 1,
+            modified_at: None,
             depth: 1,
         }
     }

@@ -180,6 +180,7 @@ pub struct HostFacts {
 pub struct ProcessObservation {
     pub claude_name_observed: bool,
     pub codex_name_observed: bool,
+    pub go_name_observed: bool,
     pub failed: bool,
 }
 

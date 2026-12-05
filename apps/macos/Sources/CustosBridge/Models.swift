@@ -39,6 +39,7 @@ public enum FindingKind: String, Codable, Hashable, Sendable, CaseIterable {
     case sourceControlLink
     case backup
     case syncRoot
+    case goBuildCacheEntry
 
     public var classTitle: String {
         switch self {
@@ -52,6 +53,7 @@ public enum FindingKind: String, Codable, Hashable, Sendable, CaseIterable {
         case .sourceControlLink: "Source control link files"
         case .backup: "Backups"
         case .syncRoot: "Sync folders"
+        case .goBuildCacheEntry: "Go build cache entries"
         }
     }
 }

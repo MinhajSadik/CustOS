@@ -86,6 +86,7 @@ pub(crate) fn observe(table: &[u8], own_pid: i32, own_command: Option<&[u8]>) ->
     let failed = ProcessObservation {
         claude_name_observed: false,
         codex_name_observed: false,
+        go_name_observed: false,
         failed: true,
     };
     let Some(records) = records(table) else {
@@ -108,6 +109,9 @@ pub(crate) fn observe(table: &[u8], own_pid: i32, own_command: Option<&[u8]>) ->
         if record.command.eq_ignore_ascii_case(b"codex") {
             observation.codex_name_observed = true;
         }
+        if record.command.eq_ignore_ascii_case(b"go") {
+            observation.go_name_observed = true;
+        }
     }
     observation
 }
@@ -117,6 +121,7 @@ pub fn process_observation() -> ProcessObservation {
         return ProcessObservation {
             claude_name_observed: false,
             codex_name_observed: false,
+            go_name_observed: false,
             failed: true,
         };
     };
@@ -159,10 +164,13 @@ mod tests {
         let mut table = record(10, b"me");
         table.extend(record(11, b"Claude"));
         table.extend(record(12, b"codex-helper"));
+        table.extend(record(13, b"Go"));
+        table.extend(record(14, b"gofmt"));
         let observation = observe(&table, 10, Some(b"me"));
         assert!(!observation.failed);
         assert!(observation.claude_name_observed);
         assert!(!observation.codex_name_observed);
+        assert!(observation.go_name_observed);
     }
 
     #[test]

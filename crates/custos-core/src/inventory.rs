@@ -447,6 +447,7 @@ mod tests {
             logical_bytes: 0,
             allocated_bytes: Some(0),
             link_count: 1,
+            modified_at: None,
             depth: 1,
         }
     }
@@ -476,6 +477,7 @@ mod tests {
             &ProcessObservation {
                 claude_name_observed: false,
                 codex_name_observed: false,
+                go_name_observed: false,
                 failed: true,
             },
         );

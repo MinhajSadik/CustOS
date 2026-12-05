@@ -1,5 +1,5 @@
 pub const MUTATION_ENABLED: bool = false;
-pub const RULE_VERSION: &str = "custos.rules.v2";
+pub const RULE_VERSION: &str = "custos.rules.v3";
 pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAXIMUM_DIRECTORY_WORKERS: usize = 2;
 pub const MAXIMUM_CATALOG_ENTRIES: usize = 100_000;

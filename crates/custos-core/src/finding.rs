@@ -62,10 +62,11 @@ pub enum FindingKind {
     SourceControlLink,
     Backup,
     SyncRoot,
+    GoBuildCacheEntry,
 }
 
 impl FindingKind {
-    pub const ALL: [FindingKind; 10] = [
+    pub const ALL: [FindingKind; 11] = [
         Self::SourceControlDirectory,
         Self::PackageOrBuildDirectory,
         Self::CredentialFile,
@@ -76,6 +77,7 @@ impl FindingKind {
         Self::SourceControlLink,
         Self::Backup,
         Self::SyncRoot,
+        Self::GoBuildCacheEntry,
     ];
 
     pub fn from_identifier(identifier: &str) -> Option<Self> {
@@ -94,6 +96,7 @@ impl FindingKind {
             Self::SourceControlLink => "sourceControlLink",
             Self::Backup => "backup",
             Self::SyncRoot => "syncRoot",
+            Self::GoBuildCacheEntry => "goBuildCacheEntry",
         }
     }
 
@@ -103,6 +106,10 @@ impl FindingKind {
 
     pub fn is_codex(self) -> bool {
         matches!(self, Self::CodexDirectory)
+    }
+
+    pub fn is_go_build_cache(self) -> bool {
+        matches!(self, Self::GoBuildCacheEntry)
     }
 
     pub fn is_protected_owner(self) -> bool {
@@ -215,6 +222,7 @@ mod tests {
                 FindingKind::SourceControlLink => 7,
                 FindingKind::Backup => 8,
                 FindingKind::SyncRoot => 9,
+                FindingKind::GoBuildCacheEntry => 10,
             }
         }
         for (index, kind) in FindingKind::ALL.into_iter().enumerate() {

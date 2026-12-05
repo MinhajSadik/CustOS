@@ -63,16 +63,26 @@ fn uses_family(snapshot: &ScanSnapshot, family: AgentFamily) -> bool {
     in_findings || snapshot.agents.iter().any(|agent| agent.family == family)
 }
 
+fn uses_go_cache(snapshot: &ScanSnapshot) -> bool {
+    snapshot.processes.go_name_observed
+        || snapshot
+            .findings
+            .iter()
+            .any(|finding| finding.kind.is_go_build_cache())
+}
+
 fn activity_changed(snapshot: &ScanSnapshot, current: ProcessObservation) -> bool {
     let before = snapshot.processes;
     let claude = uses_family(snapshot, AgentFamily::ClaudeCode);
     let codex = uses_family(snapshot, AgentFamily::Codex);
-    if !claude && !codex {
+    let go_cache = uses_go_cache(snapshot);
+    if !claude && !codex && !go_cache {
         return false;
     }
     before.failed != current.failed
         || (claude && before.claude_name_observed != current.claude_name_observed)
         || (codex && before.codex_name_observed != current.codex_name_observed)
+        || (go_cache && before.go_name_observed != current.go_name_observed)
 }
 
 impl PreviewStatus {
@@ -405,6 +415,41 @@ mod tests {
             },
             0,
         );
+        assert!(status.has_reason("freshness.activity-changed"));
+    }
+
+    #[test]
+    fn go_process_exit_outdates_a_scan_taken_while_go_was_running() {
+        let mut scanned = snapshot(&[], Vec::new());
+        scanned.processes = ProcessObservation {
+            go_name_observed: true,
+            ..ProcessObservation::default()
+        };
+        let status = PreviewStatus::evaluate(
+            Some((&scanned, 1)),
+            0,
+            Revalidation {
+                processes: ProcessObservation::default(),
+                ..same_as_scan(&scanned)
+            },
+            0,
+        );
+        assert_eq!(status.validity, PreviewValidity::Outdated);
+        assert!(status.has_reason("freshness.activity-changed"));
+        let with_findings = snapshot(&[FindingKind::GoBuildCacheEntry], Vec::new());
+        let status = PreviewStatus::evaluate(
+            Some((&with_findings, 1)),
+            0,
+            Revalidation {
+                processes: ProcessObservation {
+                    go_name_observed: true,
+                    ..ProcessObservation::default()
+                },
+                ..same_as_scan(&with_findings)
+            },
+            0,
+        );
+        assert_eq!(status.validity, PreviewValidity::Outdated);
         assert!(status.has_reason("freshness.activity-changed"));
     }
 

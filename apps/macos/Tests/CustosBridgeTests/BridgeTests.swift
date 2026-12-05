@@ -37,7 +37,7 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(CustosEngine.abiVersion, CustosEngine.expectedABIVersion)
         let build = try CustosEngine.buildInfo()
         XCTAssertFalse(build.mutationEnabled)
-        XCTAssertEqual(build.ruleVersion, "custos.rules.v2")
+        XCTAssertEqual(build.ruleVersion, "custos.rules.v3")
         XCTAssertEqual(build.maximumDirectoryWorkers, 2)
         XCTAssertTrue(build.planStatement.contains("does not change files"))
         let host = try CustosEngine.hostFacts()

@@ -159,7 +159,7 @@ impl FindingReducer {
     }
 }
 
-pub(crate) fn sort_findings(findings: &mut [Finding]) {
+pub fn sort_findings(findings: &mut [Finding]) {
     findings.sort_by(|left, right| {
         left.relative_path
             .cmp(&right.relative_path)
@@ -290,6 +290,7 @@ mod tests {
                 None
             },
             link_count: 1,
+            modified_at: None,
             depth: path.matches('/').count() as u32 + 1,
         }
     }
@@ -441,6 +442,7 @@ mod tests {
             &ProcessObservation {
                 claude_name_observed: true,
                 codex_name_observed: false,
+                go_name_observed: false,
                 failed: false,
             },
         );

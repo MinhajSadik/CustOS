@@ -69,13 +69,13 @@ Set `CUSTOS_KEEP_SANDBOX=1` to keep the disposable folder afterwards. Setting `H
 
 After a package build and `cargo build --release -p custos-cli`, this checks that the app and the CLI import no networking symbols and link no networking framework, that the no-network sandbox profile is enforced on this Mac, and that a scan of the given folder completes with IP networking denied. It then runs the same scan under a profile that kills the process on its first IP connection, IP bind, or DNS lookup, after checking that the profile kills two network controls, so a pass shows that the scan did not try to use the network, not only that it worked without it. It fails if any inspection tool fails. It does not capture live network traffic.
 
-### Owner check
+### Owner check (optional)
 
 ```sh
 ./scripts/owner-check.sh
 ```
 
-Some checks need a person: the folder picker (it runs in a separate system process), the menu bar item, and VoiceOver. This script starts the packaged app with empty isolated settings and disposable test folders under `build/owner-check/`, prints numbered steps, and when you quit Custos from its menu bar icon it checks the saved settings and the app's lifecycle log for each step and asks you to confirm what only you can see. The script refuses to start while Custos is running. The Custos window can open behind Terminal; if you do not see it, click the drive icon in the menu bar, then Open Custos. Do not open Custos from the Dock, Finder, or Spotlight during the check, because that starts a second copy that uses your real settings. Ctrl-C ends the check early and the remaining steps count as not done. Your real settings folder is not used, and the run fails if it changes. Your home folder is not redirected, so macOS can save the window position and the picker's last folder in Custos's preferences. Custos runs under a sandbox profile that kills it on its first IP connection, IP bind, or DNS lookup, after the script checks that the profile kills two network controls; the folder picker runs in a separate system process that the profile does not cover.
+Optional. On 5 December 2026 the owner decided not to run this interactive check (DEC-PROD-011 in `docs/requirements.md`). It is not required for continuing engineering. The script remains for anyone who later wants to verify the system folder picker, the menu bar item, and VoiceOver by hand. Those person-driven passes stay unverified until someone runs it.
 
 The app writes quit and shutdown events to the unified log:
 

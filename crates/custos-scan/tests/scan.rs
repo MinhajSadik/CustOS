@@ -483,6 +483,7 @@ fn observed_agent_process_puts_agent_findings_on_hold() {
     platform.processes = ProcessObservation {
         claude_name_observed: true,
         codex_name_observed: false,
+        go_name_observed: false,
         failed: false,
     };
     let snapshot = scan(
@@ -654,6 +655,120 @@ fn chmod(arguments: &[&str], path: &Path) {
         .status()
         .expect("chmod");
     assert!(status.success(), "chmod {arguments:?}");
+}
+
+fn touch_mtime(path: &Path, stamp: &str) {
+    let status = std::process::Command::new("/usr/bin/touch")
+        .args(["-t", stamp])
+        .arg(path)
+        .status()
+        .expect("touch");
+    assert!(status.success(), "touch -t {stamp}");
+}
+
+#[test]
+fn go_build_cache_trim_entries_are_detected_and_never_executable() {
+    let temp = tempfile::tempdir().expect("root");
+    let cache = temp.path().join("go-build");
+    fs::create_dir_all(&cache).expect("cache");
+    write(&cache.join("README"), "Go build cache");
+    write(&cache.join("trim.txt"), "0");
+    write(&cache.join("log.txt"), "");
+    fs::create_dir_all(cache.join("fuzz")).expect("fuzz");
+    write(&cache.join("fuzz/input"), "keep");
+    for index in 0u8..=255 {
+        fs::create_dir_all(cache.join(format!("{index:02x}"))).expect("hex");
+    }
+    let old_name = format!("{}-a", "b".repeat(64));
+    let recent_name = format!("{}-d", "c".repeat(64));
+    let multi_name = format!("{}-a", "d".repeat(64));
+    let old_path = cache.join("ab").join(&old_name);
+    let recent_path = cache.join("ab").join(&recent_name);
+    let multi_path = cache.join("cd").join(&multi_name);
+    let dir_entry = cache.join("ef").join(format!("{}-d", "e".repeat(64)));
+    write(&old_path, "old");
+    write(&recent_path, "recent");
+    write(&multi_path, "multi");
+    fs::create_dir_all(&dir_entry).expect("dir entry");
+    let link = cache.join("cd").join(format!("{}-a", "f".repeat(64)));
+    fs::hard_link(&multi_path, &link).expect("hard link");
+    touch_mtime(&old_path, "202001010000");
+    touch_mtime(&multi_path, "202001010000");
+    touch_mtime(&dir_entry, "202001010000");
+
+    let mut platform = Instrumented::new(Duration::ZERO);
+    platform.processes = ProcessObservation::default();
+    let snapshot = scan(
+        &platform,
+        temp.path().to_str().expect("utf8"),
+        ScanBudget::read_only_default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert!(
+        snapshot
+            .findings
+            .iter()
+            .all(|finding| !(finding.kind == FindingKind::PackageOrBuildDirectory
+                && finding.relative_path == "go-build")),
+        "{:?}",
+        snapshot.findings
+    );
+    let go_findings: Vec<_> = snapshot
+        .findings
+        .iter()
+        .filter(|finding| finding.kind == FindingKind::GoBuildCacheEntry)
+        .collect();
+    assert_eq!(go_findings.len(), 1, "{:?}", snapshot.findings);
+    assert_eq!(
+        go_findings[0].relative_path,
+        format!("go-build/ab/{old_name}")
+    );
+    assert_eq!(go_findings[0].state, LifecycleState::VerifiedDisposable);
+    assert!(!go_findings[0].action.is_executable());
+
+    let plan = CleanupPlan::make(
+        &snapshot.findings,
+        &PlanExclusions::default(),
+        PreviewStatus::evaluate(
+            Some((&snapshot, 1)),
+            0,
+            Revalidation {
+                root_state: snapshot.root_state,
+                processes: snapshot.processes,
+            },
+            snapshot.scanned_at_ms,
+        ),
+    );
+    let planned = plan
+        .findings
+        .iter()
+        .find(|finding| finding.kind == FindingKind::GoBuildCacheEntry)
+        .expect("planned go entry");
+    assert_eq!(planned.state, LifecycleState::ReviewRequired);
+    assert_eq!(plan.executable_count, 0);
+    assert!(plan
+        .findings
+        .iter()
+        .all(|finding| !finding.action.is_executable()));
+
+    platform.processes = ProcessObservation {
+        go_name_observed: true,
+        ..ProcessObservation::default()
+    };
+    let with_go = scan(
+        &platform,
+        temp.path().to_str().expect("utf8"),
+        ScanBudget::read_only_default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert!(
+        with_go
+            .findings
+            .iter()
+            .all(|finding| finding.kind != FindingKind::GoBuildCacheEntry)
+    );
 }
 
 #[test]

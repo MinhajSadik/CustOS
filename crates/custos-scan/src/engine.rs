@@ -6,8 +6,9 @@ use std::thread;
 
 use custos_core::{
     AgentReducer, Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, FileIdentity,
-    FindingReducer, HostFacts, PROGRESS_INTERVAL, ProcessObservation, RULE_VERSION, RootState, ScanBudget,
-    ScanSnapshot, TotalsAccumulator, VolumeReading, apply_activity,
+    FindingKind, FindingReducer, GoBuildCacheReducer, HostFacts, PROGRESS_INTERVAL, ProcessObservation,
+    RULE_VERSION, RootState, ScanBudget, ScanSnapshot, TotalsAccumulator, VolumeReading, apply_activity,
+    sort_findings,
 };
 
 use crate::cancel::CancelToken;
@@ -68,6 +69,7 @@ struct Coordinator<'a> {
     progress: &'a mut dyn FnMut(u64),
     totals: TotalsAccumulator,
     findings: FindingReducer,
+    go_cache: GoBuildCacheReducer,
     agents: AgentReducer,
     gaps: Vec<CoverageGap>,
     pending: VecDeque<DirectoryJob>,
@@ -86,6 +88,7 @@ impl Coordinator<'_> {
     fn observe(&mut self, entry: &CatalogEntry) {
         self.totals.include(entry);
         self.findings.observe(entry);
+        self.go_cache.observe(entry);
         self.agents.observe(entry);
         self.visited += 1;
         if self.visited.is_multiple_of(PROGRESS_INTERVAL) {
@@ -211,6 +214,7 @@ pub fn scan<P: ScanPlatform>(
         progress,
         totals: TotalsAccumulator::new(),
         findings: FindingReducer::new(&resolved_path),
+        go_cache: GoBuildCacheReducer::new(),
         agents: AgentReducer::new(&entry.name),
         gaps: Vec::new(),
         pending: VecDeque::new(),
@@ -302,12 +306,20 @@ pub fn scan<P: ScanPlatform>(
     let visited = coordinator.visited;
     (coordinator.progress)(visited);
     let processes = platform.processes();
+    let scanned_at_ms = platform.now_ms();
+    let go_cache = coordinator.go_cache.finish(scanned_at_ms, &processes);
     let mut findings = coordinator.findings.into_findings();
+    findings.retain(|finding| {
+        !(finding.kind == FindingKind::PackageOrBuildDirectory
+            && go_cache.verified_roots.contains(&finding.relative_path))
+    });
+    findings.extend(go_cache.findings);
+    sort_findings(&mut findings);
     apply_activity(&mut findings, &processes);
     let agents = coordinator.agents.reports(&resolved_path, &processes);
     ScanSnapshot {
         root_path: root_path.to_owned(),
-        scanned_at_ms: platform.now_ms(),
+        scanned_at_ms,
         totals: coordinator.totals.finish(),
         findings,
         agents,
