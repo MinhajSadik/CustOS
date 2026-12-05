@@ -11,6 +11,7 @@ use custos_core::{
     CoverageGap, DirectoryJob, FindingKind, HostFacts, LifecycleState, PreviewValidity, ProcessObservation,
     ScanBudget, SnapshotCoverage, VolumeReading,
 };
+use custos_core::homebrew_cache::PRUNE_AGE_SECONDS;
 use custos_platform::{MacPlatform, MacRoot};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform};
 use custos_session::{MutationStatus, Session, SessionError};
@@ -769,6 +770,144 @@ fn replaced_go_entry_is_skipped_before_rename() {
         .into_iter()
         .find(|finding| finding.kind == FindingKind::GoBuildCacheEntry)
         .expect("go finding");
+    let source = tree.path().join(&finding.relative_path);
+    fs::remove_file(&source).expect("remove");
+    fs::write(&source, "replaced-after-scan").expect("replace");
+    let outcome = session.move_finding(grant, &finding.id).expect("move");
+    assert_eq!(outcome.status, MutationStatus::Skipped);
+    assert!(source.is_file());
+    assert_eq!(fs::read_to_string(&source).expect("read"), "replaced-after-scan");
+}
+
+struct HomebrewAged {
+    inner: MacPlatform,
+    aged_paths: Vec<String>,
+    now_secs: i64,
+}
+
+impl ScanPlatform for HomebrewAged {
+    type Root = MacRoot;
+
+    fn prepare_root(&self, path: &str) -> Result<PreparedRoot<MacRoot>, CoverageGap> {
+        self.inner.prepare_root(path)
+    }
+
+    fn list(&self, root: &MacRoot, job: &DirectoryJob, cancel: &CancelToken) -> DirectoryPage {
+        let mut page = self.inner.list(root, job, cancel);
+        let aged = self.now_secs - PRUNE_AGE_SECONDS - 60;
+        for entry in &mut page.entries {
+            if self.aged_paths.iter().any(|path| path == &entry.relative_path) {
+                entry.modified_at = Some(aged);
+                entry.changed_at = Some(aged);
+            }
+        }
+        page
+    }
+
+    fn volume(&self, path: &str) -> VolumeReading {
+        self.inner.volume(path)
+    }
+
+    fn processes(&self) -> ProcessObservation {
+        ProcessObservation::default()
+    }
+
+    fn host(&self) -> HostFacts {
+        self.inner.host()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.now_secs.saturating_mul(1000)
+    }
+}
+
+fn homebrew_cache_tree() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().expect("homebrew cache");
+    let cache = temp.path().join("Library/Caches/Homebrew");
+    fs::create_dir_all(cache.join("downloads")).expect("downloads");
+    fs::create_dir_all(cache.join("Cask")).expect("cask");
+    write(&cache.join("wget--1.21.4"), "old-bottle-bytes");
+    write(&cache.join("curl--8.0.0"), "recent-bottle");
+    write(&cache.join("Cask/app--1.0.dmg"), "old-cask");
+    write(&cache.join(".cleaned"), "0");
+    temp
+}
+
+#[test]
+fn homebrew_prune_entry_moves_into_custody_and_restores() {
+    let state = tempfile::tempdir().expect("state");
+    let tree = homebrew_cache_tree();
+    let now_secs = 1_700_000_000i64;
+    let platform = HomebrewAged {
+        inner: MacPlatform::new(),
+        aged_paths: vec![
+            "Library/Caches/Homebrew/wget--1.21.4".to_owned(),
+            "Library/Caches/Homebrew/Cask/app--1.0.dmg".to_owned(),
+            "Library/Caches/Homebrew/.cleaned".to_owned(),
+        ],
+        now_secs,
+    };
+    let session = Session::open(platform, state.path());
+    let (grant, _) = session.add_grant(&path_of(&tree)).expect("grant");
+    assert!(session.scan(grant, &mut |_| {}).expect("scan").accepted);
+    let plan = session.plan(grant).expect("plan");
+    assert!(plan.executable_count >= 1);
+    let finding = plan
+        .findings
+        .iter()
+        .find(|finding| {
+            finding.kind == FindingKind::HomebrewCachePruneEntry
+                && finding.relative_path == "Library/Caches/Homebrew/wget--1.21.4"
+        })
+        .expect("homebrew finding")
+        .clone();
+    assert_eq!(finding.state, LifecycleState::VerifiedDisposable);
+    assert!(finding.action.is_executable());
+    let source = tree.path().join(&finding.relative_path);
+    assert!(source.is_file());
+
+    let moved = session.move_finding(grant, &finding.id).expect("move");
+    assert_eq!(moved.status, MutationStatus::Moved);
+    let item_id = moved.custody_item_id.expect("item");
+    assert!(!source.exists());
+    let journal = custos_store::CustodyJournal::open_or_create(&state.path().join("custody-journal"))
+        .expect("journal");
+    let record = journal.get(item_id).expect("get").expect("row");
+    assert_eq!(record.state, CustodyState::CustodyConfirmed);
+    assert!(Path::new(&record.custody_parent).join(&record.custody_name).is_file());
+
+    let restored = session.restore_custody(item_id).expect("restore");
+    assert_eq!(restored.status, MutationStatus::Restored);
+    assert!(source.is_file());
+    assert_eq!(fs::read_to_string(&source).expect("read"), "old-bottle-bytes");
+}
+
+#[test]
+fn replaced_homebrew_entry_is_skipped_before_rename() {
+    let state = tempfile::tempdir().expect("state");
+    let tree = homebrew_cache_tree();
+    let now_secs = 1_700_000_000i64;
+    let platform = HomebrewAged {
+        inner: MacPlatform::new(),
+        aged_paths: vec![
+            "Library/Caches/Homebrew/wget--1.21.4".to_owned(),
+            "Library/Caches/Homebrew/Cask/app--1.0.dmg".to_owned(),
+        ],
+        now_secs,
+    };
+    let session = Session::open(platform, state.path());
+    let (grant, _) = session.add_grant(&path_of(&tree)).expect("grant");
+    assert!(session.scan(grant, &mut |_| {}).expect("scan").accepted);
+    let finding = session
+        .plan(grant)
+        .expect("plan")
+        .findings
+        .into_iter()
+        .find(|finding| {
+            finding.kind == FindingKind::HomebrewCachePruneEntry
+                && finding.relative_path == "Library/Caches/Homebrew/wget--1.21.4"
+        })
+        .expect("homebrew finding");
     let source = tree.path().join(&finding.relative_path);
     fs::remove_file(&source).expect("remove");
     fs::write(&source, "replaced-after-scan").expect("replace");

@@ -35,11 +35,14 @@ public enum FindingKind: String, Codable, Hashable, Sendable, CaseIterable {
     case databaseFile
     case claudeDirectory
     case codexDirectory
+    case copilotDirectory
     case claudeScratchpad
     case sourceControlLink
     case backup
     case syncRoot
     case goBuildCacheEntry
+    case applicationCacheDirectory
+    case homebrewCachePruneEntry
 
     public var classTitle: String {
         switch self {
@@ -49,11 +52,14 @@ public enum FindingKind: String, Codable, Hashable, Sendable, CaseIterable {
         case .databaseFile: "Database files"
         case .claudeDirectory: "Claude Code folders"
         case .codexDirectory: "Codex folders"
+        case .copilotDirectory: "Copilot CLI folders"
         case .claudeScratchpad: "Claude Code scratchpads"
         case .sourceControlLink: "Source control link files"
         case .backup: "Backups"
         case .syncRoot: "Sync folders"
         case .goBuildCacheEntry: "Go build cache entries"
+        case .applicationCacheDirectory: "Application cache folders"
+        case .homebrewCachePruneEntry: "Homebrew cache prune entries"
         }
     }
 }
@@ -181,6 +187,7 @@ public struct HostFacts: Codable, Hashable, Sendable {
 public enum AgentFamily: String, Codable, Hashable, Sendable {
     case claudeCode
     case codex
+    case copilotCli
 }
 
 public enum AgentLayout: String, Codable, Hashable, Sendable {
@@ -331,6 +338,16 @@ public enum MutationStatus: String, Codable, Hashable, Sendable {
     case occupiedIdentical
     case skipped
     case refused
+
+    public var title: String {
+        switch self {
+        case .moved: "Moved"
+        case .restored: "Restored"
+        case .occupiedIdentical: "Destination occupied"
+        case .skipped: "Skipped"
+        case .refused: "Refused"
+        }
+    }
 }
 
 public struct MutationOutcome: Codable, Hashable, Sendable {
@@ -338,6 +355,8 @@ public struct MutationOutcome: Codable, Hashable, Sendable {
     public var custodyItemId: Int64?
     public var findingId: String?
     public var detail: String
+
+    public var summary: String { "\(status.title): \(detail)" }
 }
 
 public enum CustodyState: String, Codable, Hashable, Sendable {
@@ -349,6 +368,23 @@ public enum CustodyState: String, Codable, Hashable, Sendable {
     case skipped
     case refused
     case unresolved
+
+    public var title: String {
+        switch self {
+        case .planned: "Planned"
+        case .intentRecorded: "Intent recorded"
+        case .custodyConfirmed: "Held"
+        case .restored: "Restored"
+        case .occupiedIdentical: "Held (destination occupied)"
+        case .skipped: "Skipped"
+        case .refused: "Refused"
+        case .unresolved: "Unresolved"
+        }
+    }
+
+    public var isRestorable: Bool {
+        self == .custodyConfirmed || self == .occupiedIdentical
+    }
 }
 
 public struct CustodyRecord: Codable, Hashable, Sendable, Identifiable {
@@ -361,6 +397,16 @@ public struct CustodyRecord: Codable, Hashable, Sendable, Identifiable {
     public var fingerprint: FileFingerprint
     public var reason: String?
     public var updatedAtMs: Int64
+
+    public var sourcePath: String {
+        sourceParent.hasSuffix("/") ? sourceParent + sourceName : sourceParent + "/" + sourceName
+    }
+
+    public var custodyPath: String {
+        custodyParent.hasSuffix("/") ? custodyParent + custodyName : custodyParent + "/" + custodyName
+    }
+
+    public var updatedAt: Date { Date(timeIntervalSince1970: TimeInterval(updatedAtMs) / 1000) }
 }
 
 public struct FileFingerprint: Codable, Hashable, Sendable {

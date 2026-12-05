@@ -620,7 +620,7 @@ impl<P: ScanPlatform> Session<P> {
             .ok_or(SessionError::UnknownGrant)?;
         let go_running = self.platform.processes().go_name_observed;
         let now = self.platform.now_ms();
-        let outcome = mutation::move_go_entry(
+        let outcome = mutation::move_qualified_entry(
             &state_directory,
             grant_id,
             &grant_path,

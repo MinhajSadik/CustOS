@@ -352,6 +352,7 @@ mod tests {
             },
             link_count,
             modified_at,
+            changed_at: modified_at,
             depth: path.matches('/').count() as u32 + u32::from(!path.is_empty()),
         }
     }
@@ -559,6 +560,7 @@ mod tests {
             allocated_bytes: None,
             link_count: 1,
             modified_at: Some(now),
+            changed_at: Some(now),
             depth: 0,
         });
         reducer.observe(&entry("README", EntryKind::Regular, 2, 1, Some(now)));
@@ -596,6 +598,7 @@ mod tests {
             allocated_bytes: None,
             link_count: 1,
             modified_at: Some(now),
+            changed_at: Some(now),
             depth: 0,
         });
         reducer.observe(&entry("nested/go-build", EntryKind::Directory, 2, 1, Some(now)));

@@ -186,6 +186,17 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertTrue(model.isTerminating)
     }
 
+    func testEmptyProductShellRendersWithoutGrantOrScan() throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        XCTAssertTrue(model.grants.isEmpty)
+        XCTAssertNil(model.selectedSnapshot)
+        for section in AppSection.allCases {
+            let bitmap = try render(model, section: section)
+            XCTAssertGreaterThan(bitmap.pixelsWide, 0, section.rawValue)
+            XCTAssertGreaterThan(bitmap.pixelsHigh, 0, section.rawValue)
+        }
+    }
+
     func testStatusLineFollowsTheSharedScanLifecycle() async throws {
         let model = AppModel(stateDirectory: try makeTemp())
         XCTAssertEqual(model.statusLine, "No folder granted")
@@ -485,5 +496,94 @@ final class AppModelRenderTests: XCTestCase {
         XCTAssertNil(model.selectedSnapshot)
         XCTAssertFalse(model.isScanning)
         XCTAssertTrue(model.activity.contains { $0.summary == "Scan cancelled before a new result was kept." })
+    }
+
+    private func touchMtime(_ url: URL, stamp: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/touch")
+        process.arguments = ["-t", stamp, url.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    private func writeGoCache(in tree: URL) throws -> URL {
+        let cache = tree.appendingPathComponent("go-build", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try write("Go build cache", cache.appendingPathComponent("README"))
+        try write("0", cache.appendingPathComponent("trim.txt"))
+        try write("", cache.appendingPathComponent("log.txt"))
+        for index in 0...255 {
+            let folder = cache.appendingPathComponent(String(format: "%02x", index), isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let name = String(repeating: "b", count: 64) + "-a"
+        let entry = cache.appendingPathComponent("ab", isDirectory: true).appendingPathComponent(name)
+        try write("old-cache-bytes", entry)
+        try touchMtime(entry, stamp: "202001010000")
+        return entry
+    }
+
+    func testMoveRestoreAndOccupiedDestinationThroughTheAppModel() async throws {
+        let state = try makeTemp()
+        let tree = try makeTemp()
+        let entry = try writeGoCache(in: tree)
+        let model = AppModel(stateDirectory: state)
+        model.addGrant(path: tree.path)
+        let grantID = try XCTUnwrap(model.selectedGrantID)
+        _ = try await scan(model, grant: grantID)
+        let finding = try XCTUnwrap(model.plan(for: grantID)?.findings.first { $0.kind == .goBuildCacheEntry })
+        XCTAssertTrue(model.canMoveFinding(finding, grantID: grantID))
+        XCTAssertNil(model.moveConflictReason(grantID: grantID))
+        XCTAssertFalse(model.plan(for: grantID)?.preview.executionEligible ?? true)
+
+        model.moveFinding(finding, grantID: grantID)
+        let moved = try XCTUnwrap(model.mutationOutcomesByFindingID[finding.id])
+        XCTAssertEqual(moved.status, .moved)
+        let itemID = try XCTUnwrap(moved.custodyItemId)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: entry.path))
+        XCTAssertEqual(model.custodyItems.first?.id, itemID)
+        XCTAssertEqual(model.custodyItems.first?.state, .custodyConfirmed)
+        let settings = try render(model, section: .settings)
+        XCTAssertGreaterThan(settings.pixelsWide, 0)
+
+        try write("old-cache-bytes", entry)
+        try touchMtime(entry, stamp: "202001010000")
+        model.restoreCustody(itemID: itemID)
+        let occupied = try XCTUnwrap(model.mutationOutcomesByCustodyID[itemID])
+        XCTAssertEqual(occupied.status, .occupiedIdentical)
+        XCTAssertTrue(occupied.detail.contains("occupied"))
+        XCTAssertEqual(model.custodyItems.first?.state, .occupiedIdentical)
+
+        try FileManager.default.removeItem(at: entry)
+        model.restoreCustody(itemID: itemID)
+        XCTAssertEqual(model.mutationOutcomesByCustodyID[itemID]?.status, .restored)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: entry.path))
+        XCTAssertEqual(try String(contentsOf: entry, encoding: .utf8), "old-cache-bytes")
+        let cleanup = try render(model, section: .cleanup)
+        XCTAssertGreaterThan(cleanup.pixelsWide, 0)
+    }
+
+    func testOutdatedPreviewBlocksMoveUntilScanAgain() async throws {
+        let model = AppModel(stateDirectory: try makeTemp())
+        let tree = try makeTemp()
+        _ = try writeGoCache(in: tree)
+        model.addGrant(path: tree.path)
+        let grantID = try XCTUnwrap(model.selectedGrantID)
+        _ = try await scan(model, grant: grantID)
+        let finding = try XCTUnwrap(model.plans[grantID]?.findings.first { $0.kind == .goBuildCacheEntry })
+        XCTAssertTrue(model.canMoveFinding(finding, grantID: grantID))
+
+        let original = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: tree.path)[.posixPermissions] as? Int)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: tree.path)
+        model.recheckPreview(grantID)
+        try FileManager.default.setAttributes([.posixPermissions: original], ofItemAtPath: tree.path)
+        XCTAssertEqual(model.plans[grantID]?.preview.validity, .outdated)
+        XCTAssertFalse(model.canMoveFinding(finding, grantID: grantID))
+        XCTAssertNotNil(model.moveConflictReason(grantID: grantID))
+        model.moveFinding(finding, grantID: grantID)
+        XCTAssertNil(model.mutationOutcomesByFindingID[finding.id])
+        let bitmap = try render(model, section: .cleanup)
+        XCTAssertGreaterThan(bitmap.pixelsWide, 0)
     }
 }

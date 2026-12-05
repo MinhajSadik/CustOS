@@ -30,15 +30,28 @@ impl NameRule {
             ".git" | ".svn" | ".hg" => Some(FindingKind::SourceControlDirectory),
             ".claude" => Some(FindingKind::ClaudeDirectory),
             ".codex" => Some(FindingKind::CodexDirectory),
+            ".copilot" => Some(FindingKind::CopilotDirectory),
             _ => None,
         }
     }
 
     pub fn review_directory(name: &str) -> Option<FindingKind> {
         match fold(name).as_ref() {
-            "node_modules" | "__pycache__" | ".build" | "deriveddata" | ".next" | "go-build" => {
-                Some(FindingKind::PackageOrBuildDirectory)
-            }
+            "node_modules"
+            | "__pycache__"
+            | ".build"
+            | "deriveddata"
+            | ".next"
+            | "go-build"
+            | ".turbo"
+            | ".parcel-cache"
+            | ".angular"
+            | ".nuxt"
+            | ".output"
+            | ".svelte-kit"
+            | ".pytest_cache"
+            | ".venv"
+            | "venv" => Some(FindingKind::PackageOrBuildDirectory),
             _ => None,
         }
     }
@@ -165,6 +178,30 @@ fn is_claude_temp_component(component: &str) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ApplicationCacheRule;
+
+impl ApplicationCacheRule {
+    pub fn matches(relative_path: &str, root_path: &str, is_directory: bool) -> bool {
+        if !is_directory {
+            return false;
+        }
+        let combined = if relative_path.is_empty() {
+            root_path.to_owned()
+        } else if root_path == "/" {
+            format!("/{relative_path}")
+        } else {
+            format!("{root_path}/{relative_path}")
+        };
+        let parts: Vec<&str> = combined.split('/').filter(|part| !part.is_empty()).collect();
+        if parts.len() < 3 {
+            return false;
+        }
+        let n = parts.len();
+        fold(parts[n - 2]).as_ref() == "caches" && fold(parts[n - 3]).as_ref() == "library"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,8 +270,90 @@ mod tests {
             NameRule::review_directory("DerivedData"),
             Some(FindingKind::PackageOrBuildDirectory)
         );
+        assert_eq!(
+            NameRule::review_directory(".Turbo"),
+            Some(FindingKind::PackageOrBuildDirectory)
+        );
+        assert_eq!(
+            NameRule::review_directory(".parcel-cache"),
+            Some(FindingKind::PackageOrBuildDirectory)
+        );
+        assert_eq!(
+            NameRule::review_directory(".pytest_cache"),
+            Some(FindingKind::PackageOrBuildDirectory)
+        );
+        assert_eq!(
+            NameRule::review_directory(".venv"),
+            Some(FindingKind::PackageOrBuildDirectory)
+        );
+        assert_eq!(
+            NameRule::review_directory("venv"),
+            Some(FindingKind::PackageOrBuildDirectory)
+        );
+        assert_eq!(
+            NameRule::protected_directory(".Copilot"),
+            Some(FindingKind::CopilotDirectory)
+        );
         assert_eq!(NameRule::review_directory("dist"), None);
         assert_eq!(NameRule::review_directory("target"), None);
+        assert_eq!(NameRule::review_directory("build"), None);
+        assert_eq!(NameRule::review_directory("vendor"), None);
+    }
+
+    #[test]
+    fn library_caches_children_are_application_cache_directories() {
+        let home = "/Users/someone";
+        assert!(ApplicationCacheRule::matches(
+            "Library/Caches/com.example.app",
+            home,
+            true
+        ));
+        assert!(ApplicationCacheRule::matches(
+            "Caches/com.example.app",
+            "/Users/someone/Library",
+            true
+        ));
+        assert!(ApplicationCacheRule::matches(
+            "com.example.app",
+            "/Users/someone/Library/Caches",
+            true
+        ));
+        assert!(ApplicationCacheRule::matches(
+            "",
+            "/Users/someone/Library/Caches/com.example.app",
+            true
+        ));
+        assert!(ApplicationCacheRule::matches(
+            "Library/Caches/Homebrew",
+            home,
+            true
+        ));
+        assert!(!ApplicationCacheRule::matches(
+            "Library/Caches",
+            home,
+            true
+        ));
+        assert!(!ApplicationCacheRule::matches(
+            "Library/Caches/com.example.app/sub",
+            home,
+            true
+        ));
+        assert!(!ApplicationCacheRule::matches(
+            "Caches/com.example.app",
+            home,
+            true
+        ));
+        assert!(!ApplicationCacheRule::matches(
+            "Library/Caches/com.example.app",
+            home,
+            false
+        ));
+        assert!(!ApplicationCacheRule::matches(
+            "Library/Application Support/com.example.app",
+            home,
+            true
+        ));
+        assert!(!ApplicationCacheRule::matches("com.example.app", home, true));
     }
 
     fn place(relative: &str, root: &str, directory: bool) -> Option<ProtectedPlace> {

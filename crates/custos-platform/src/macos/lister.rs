@@ -112,6 +112,7 @@ pub(crate) fn prepare_root(path: &str) -> Result<PreparedRoot<MacRoot>, Coverage
             allocated_bytes: None,
             link_count: u64::from(opened.st_nlink),
             modified_at: Some(opened.st_mtime as i64),
+            changed_at: Some(opened.st_ctime as i64),
             depth: 0,
             sharing: BlockSharing::default(),
         },
@@ -318,6 +319,7 @@ pub(crate) fn list(root: &MacRoot, job: &DirectoryJob, cancel: &CancelToken) -> 
             },
             link_count: u64::from(child.st_nlink),
             modified_at: Some(child.st_mtime as i64),
+            changed_at: Some(child.st_ctime as i64),
             depth: job.depth + 1,
             sharing,
         });

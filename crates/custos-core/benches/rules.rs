@@ -29,6 +29,7 @@ fn synthetic_entries(projects: u64) -> Vec<CatalogEntry> {
             },
             link_count: 1,
             modified_at: Some(1_600_000_000),
+            changed_at: Some(1_600_000_000),
             depth,
         });
     };

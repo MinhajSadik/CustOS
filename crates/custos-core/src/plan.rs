@@ -6,7 +6,7 @@ use crate::model::PathScope;
 use crate::preview::PreviewStatus;
 use crate::reducer::sort_findings;
 
-pub const PLAN_STATEMENT: &str = "Go build-cache trim entries can be moved into recoverable same-volume custody through the session, CLI, or C ABI. A move does not free space. Purge is not available. Other classes stay non-executable.";
+pub const PLAN_STATEMENT: &str = "Go build-cache trim entries and Homebrew download-cache age-prune entries can be moved into recoverable same-volume custody through the Mac window, session, CLI, or C ABI. A move does not free space. Purge is not available. Other classes stay non-executable.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanExclusions<'a> {
@@ -84,7 +84,10 @@ impl CleanupPlan {
 
     pub fn blocked(mut finding: Finding) -> Finding {
         if MUTATION_ENABLED
-            && finding.kind == FindingKind::GoBuildCacheEntry
+            && matches!(
+                finding.kind,
+                FindingKind::GoBuildCacheEntry | FindingKind::HomebrewCachePruneEntry
+            )
             && finding.state == LifecycleState::VerifiedDisposable
         {
             finding.action = PlannedAction::move_to_custody();
@@ -220,6 +223,23 @@ mod tests {
         assert_eq!(plan.findings[0].state, LifecycleState::VerifiedDisposable);
         assert!(plan.findings[0].action.is_executable());
         assert!(!plan.preview.execution_eligible);
+    }
+
+    #[test]
+    fn homebrew_prune_entries_stay_executable_when_mutation_is_enabled() {
+        let findings = vec![finding(
+            "Library/Caches/Homebrew/wget--1.21.4",
+            FindingKind::HomebrewCachePruneEntry,
+            LifecycleState::VerifiedDisposable,
+            77,
+        )];
+        let plan = make(&findings, &PlanExclusions::default());
+        assert_eq!(plan.executable_count, 1);
+        assert_eq!(plan.potentially_reclaimable_bytes, None);
+        assert_eq!(plan.findings[0].state, LifecycleState::VerifiedDisposable);
+        assert!(plan.findings[0].action.is_executable());
+        assert!(!plan.preview.execution_eligible);
+        assert!(plan.statement.contains("Homebrew"));
     }
 
     #[test]

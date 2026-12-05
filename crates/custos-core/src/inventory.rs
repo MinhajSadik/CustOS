@@ -13,6 +13,7 @@ use crate::text::{fold, proper_ancestors};
 pub enum AgentFamily {
     ClaudeCode,
     Codex,
+    CopilotCli,
 }
 
 impl AgentFamily {
@@ -20,6 +21,7 @@ impl AgentFamily {
         match self {
             Self::ClaudeCode => "claudeCode",
             Self::Codex => "codex",
+            Self::CopilotCli => "copilotCli",
         }
     }
 }
@@ -123,10 +125,22 @@ struct CodexBucket {
     archived_jsonl: u64,
 }
 
+#[derive(Debug, Clone, Default)]
+struct CopilotBucket {
+    has_config: bool,
+    has_settings: bool,
+    has_session_store: bool,
+    saw_session_state: bool,
+    session_directories: u64,
+    event_logs: u64,
+    checkpoint_directories: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentReducer {
     claude: HashMap<String, ClaudeBucket>,
     codex: HashMap<String, CodexBucket>,
+    copilot: HashMap<String, CopilotBucket>,
     scratchpads: BTreeMap<String, FileIdentity>,
     root_name: String,
 }
@@ -136,6 +150,7 @@ impl AgentReducer {
         let mut reducer = Self {
             claude: HashMap::new(),
             codex: HashMap::new(),
+            copilot: HashMap::new(),
             scratchpads: BTreeMap::new(),
             root_name: root_name.to_owned(),
         };
@@ -145,6 +160,9 @@ impl AgentReducer {
         }
         if folded == ".codex" {
             reducer.codex.insert(String::new(), CodexBucket::default());
+        }
+        if folded == ".copilot" {
+            reducer.copilot.insert(String::new(), CopilotBucket::default());
         }
         reducer
     }
@@ -159,6 +177,9 @@ impl AgentReducer {
                 ".codex" => {
                     self.codex.entry(entry.relative_path.clone()).or_default();
                 }
+                ".copilot" => {
+                    self.copilot.entry(entry.relative_path.clone()).or_default();
+                }
                 "scratchpad" => {
                     self.scratchpads
                         .insert(entry.relative_path.clone(), entry.identity);
@@ -166,7 +187,7 @@ impl AgentReducer {
                 _ => {}
             }
         }
-        if self.claude.is_empty() && self.codex.is_empty() {
+        if self.claude.is_empty() && self.codex.is_empty() && self.copilot.is_empty() {
             return;
         }
         for prefix in proper_ancestors(&entry.relative_path) {
@@ -180,6 +201,9 @@ impl AgentReducer {
             }
             if let Some(bucket) = self.codex.get_mut(prefix) {
                 record_codex(bucket, relative, entry);
+            }
+            if let Some(bucket) = self.copilot.get_mut(prefix) {
+                record_copilot(bucket, relative, entry);
             }
         }
     }
@@ -206,6 +230,20 @@ impl AgentReducer {
                     AgentLayout::ProjectConfiguration
                 };
             reports.push(codex_report(prefix, bucket, layout, processes));
+        }
+        let mut copilot: Vec<(&String, &CopilotBucket)> = self.copilot.iter().collect();
+        copilot.sort_by(|left, right| left.0.cmp(right.0));
+        for (prefix, bucket) in copilot {
+            let layout = if bucket.has_config
+                || bucket.has_settings
+                || bucket.has_session_store
+                || bucket.saw_session_state
+            {
+                AgentLayout::StateHome
+            } else {
+                AgentLayout::ProjectConfiguration
+            };
+            reports.push(copilot_report(prefix, bucket, layout, processes));
         }
         for path in self.scratchpads.keys() {
             let name = path
@@ -286,6 +324,39 @@ fn record_codex(bucket: &mut CodexBucket, relative: &str, entry: &CatalogEntry) 
             Some(&"archived_sessions") => bucket.archived_jsonl += 1,
             _ => {}
         }
+    }
+}
+
+fn record_copilot(bucket: &mut CopilotBucket, relative: &str, entry: &CatalogEntry) {
+    let parts: Vec<&str> = relative.split('/').filter(|part| !part.is_empty()).collect();
+    let is_directory = entry.kind == EntryKind::Directory;
+    if parts.len() == 1 && !is_directory {
+        match fold(&entry.name).as_ref() {
+            "config.json" => bucket.has_config = true,
+            "settings.json" => bucket.has_settings = true,
+            "session-store.db" => bucket.has_session_store = true,
+            _ => {}
+        }
+    }
+    if parts.len() == 1 && is_directory && fold(&entry.name) == "session-state" {
+        bucket.saw_session_state = true;
+    }
+    if parts.len() == 2 && parts[0] == "session-state" && is_directory {
+        bucket.session_directories += 1;
+    }
+    if parts.len() == 3
+        && parts[0] == "session-state"
+        && entry.kind == EntryKind::Regular
+        && fold(&entry.name) == "events.jsonl"
+    {
+        bucket.event_logs += 1;
+    }
+    if parts.len() == 3
+        && parts[0] == "session-state"
+        && is_directory
+        && fold(&entry.name) == "checkpoints"
+    {
+        bucket.checkpoint_directories += 1;
     }
 }
 
@@ -408,6 +479,76 @@ fn codex_report(
     }
 }
 
+fn copilot_report(
+    prefix: &str,
+    bucket: &CopilotBucket,
+    layout: AgentLayout,
+    processes: &ProcessObservation,
+) -> AgentReport {
+    let mut evidence = vec![Reason::new(
+        "agent.copilot.layout",
+        if layout == AgentLayout::StateHome {
+            "The folder matches a GitHub Copilot CLI home (COPILOT_HOME, normally ~/.copilot). Documented names such as config.json, settings.json, session-store.db, and session-state were identified by name and not opened."
+        } else {
+            "The folder is named .copilot. It is treated as Copilot CLI configuration without confirmed state-home markers. Contents were not read."
+        },
+    )];
+    if bucket.saw_session_state {
+        evidence.push(Reason::new(
+            "agent.copilot.session-state-present",
+            "A session-state directory is present. Session IDs under it were counted by directory name. Contents were not read.",
+        ));
+    }
+    if bucket.has_config {
+        evidence.push(Reason::new(
+            "agent.copilot.config-present",
+            "config.json is present. It was not opened.",
+        ));
+    }
+    if bucket.has_settings {
+        evidence.push(Reason::new(
+            "agent.copilot.settings-present",
+            "settings.json is present. It was not opened.",
+        ));
+    }
+    if bucket.has_session_store {
+        evidence.push(Reason::new(
+            "agent.copilot.session-store-present",
+            "session-store.db is present by name. It was not opened.",
+        ));
+    }
+    let mut limitations = vec![
+        "A Copilot CLI layout finding does not extend to the editor extension or a cloud agent. Session resume ownership is not established from directory names."
+            .to_owned(),
+    ];
+    let activity = activity(
+        processes.copilot_name_observed,
+        processes.failed,
+        &mut limitations,
+    );
+    if activity == ActivityEvidence::Unknown {
+        limitations.push(
+            "No process named copilot was visible. That does not show these files are unused."
+                .to_owned(),
+        );
+    }
+    AgentReport {
+        id: format!("copilot|{prefix}"),
+        family: AgentFamily::CopilotCli,
+        layout,
+        relative_path: prefix.to_owned(),
+        version: None,
+        activity,
+        counts: vec![
+            AgentCount::new("Session directories", bucket.session_directories),
+            AgentCount::new("Session event logs", bucket.event_logs),
+            AgentCount::new("Checkpoint directories", bucket.checkpoint_directories),
+        ],
+        limitations,
+        evidence,
+    }
+}
+
 fn scratchpad_report(path: &str, processes: &ProcessObservation) -> AgentReport {
     let mut limitations = vec![
         "A matching path can still hold the only copy of a draft. The operating system may also delete temp files on its own."
@@ -448,6 +589,7 @@ mod tests {
             allocated_bytes: Some(0),
             link_count: 1,
             modified_at: None,
+            changed_at: None,
             depth: 1,
         }
     }
@@ -475,10 +617,8 @@ mod tests {
         let reports = reducer.reports(
             "/repo",
             &ProcessObservation {
-                claude_name_observed: false,
-                codex_name_observed: false,
-                go_name_observed: false,
                 failed: true,
+                ..ProcessObservation::default()
             },
         );
         assert_eq!(reports[0].layout, AgentLayout::ProjectConfiguration);
@@ -504,5 +644,40 @@ mod tests {
         assert_eq!(reports[0].counts[0].value, 0);
         assert_eq!(reports[1].layout, AgentLayout::StateHome);
         assert_eq!(reports[1].counts[0].value, 1);
+    }
+
+    #[test]
+    fn copilot_state_home_counts_session_layout_by_name() {
+        let mut reducer = AgentReducer::new("root");
+        reducer.observe(&entry(".copilot", EntryKind::Directory));
+        reducer.observe(&entry(".copilot/config.json", EntryKind::Regular));
+        reducer.observe(&entry(".copilot/settings.json", EntryKind::Regular));
+        reducer.observe(&entry(".copilot/session-store.db", EntryKind::Regular));
+        reducer.observe(&entry(".copilot/session-state", EntryKind::Directory));
+        reducer.observe(&entry(
+            ".copilot/session-state/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            EntryKind::Directory,
+        ));
+        reducer.observe(&entry(
+            ".copilot/session-state/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/events.jsonl",
+            EntryKind::Regular,
+        ));
+        reducer.observe(&entry(
+            ".copilot/session-state/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/checkpoints",
+            EntryKind::Directory,
+        ));
+        let reports = reducer.reports("/root", &ProcessObservation::default());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].family, AgentFamily::CopilotCli);
+        assert_eq!(reports[0].layout, AgentLayout::StateHome);
+        assert_eq!(reports[0].counts[0].value, 1);
+        assert_eq!(reports[0].counts[1].value, 1);
+        assert_eq!(reports[0].counts[2].value, 1);
+        assert!(
+            reports[0]
+                .evidence
+                .iter()
+                .any(|reason| reason.code == "agent.copilot.session-state-present")
+        );
     }
 }

@@ -56,9 +56,21 @@ struct CustosApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
         }
-        MenuBarExtra("Custos", systemImage: "internaldrive") {
+        MenuBarExtra {
             StatusMenu(model: appDelegate.model)
+        } label: {
+            MenuBarIcon(model: appDelegate.model)
         }
+    }
+}
+
+struct MenuBarIcon: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Image(systemName: model.isScanning ? "magnifyingglass" : "externaldrive.badge.checkmark")
+            .symbolRenderingMode(.hierarchical)
+            .accessibilityLabel(model.isScanning ? "Custos, scanning" : "Custos, \(model.statusLine)")
     }
 }
 
@@ -67,7 +79,14 @@ struct StatusMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        Text("Custos")
+            .font(Typeface.wordmark(.headline))
         Text(model.statusLine)
+            .foregroundStyle(.secondary)
+        if !model.isScanning {
+            Text("Sees your disk. Deletes nothing.")
+                .foregroundStyle(.secondary)
+        }
         Divider()
         Button("Open Custos") {
             openWindow(id: AppModel.mainWindowID)
@@ -75,8 +94,10 @@ struct StatusMenu: View {
         }
         if model.isScanning {
             Button("Cancel Scan") { model.cancelScan() }
+                .keyboardShortcut(.cancelAction)
         } else {
             Button("Scan Selected Folder") { model.scanSelected() }
+                .keyboardShortcut("r", modifiers: .command)
                 .disabled(model.selectedGrant == nil || !model.isAvailable)
         }
         Divider()

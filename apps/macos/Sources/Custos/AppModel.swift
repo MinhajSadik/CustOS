@@ -26,7 +26,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview: "square.grid.2x2"
-        case .cleanup: "tray"
+        case .cleanup: "tray.and.arrow.down"
         case .agents: "cpu"
         case .activity: "clock"
         case .settings: "gearshape"
@@ -56,6 +56,9 @@ final class AppModel {
     private(set) var view: SessionView
     private(set) var snapshots: [Int64: ScanSnapshot] = [:]
     private(set) var plans: [Int64: CleanupPlan] = [:]
+    private(set) var custodyItems: [CustodyRecord] = []
+    private(set) var mutationOutcomesByFindingID: [String: MutationOutcome] = [:]
+    private(set) var mutationOutcomesByCustodyID: [Int64: MutationOutcome] = [:]
     private(set) var requestError: String?
     let host: HostFacts?
     let build: BuildInfo?
@@ -105,6 +108,7 @@ final class AppModel {
             self.engine = engine
             view = engine.initialView
             selectedGrantID = engine.initialView.grants.first?.id
+            custodyItems = (try? engine.listCustody()) ?? []
         } catch let error as CustosError {
             engine = nil
             view = .empty
@@ -344,6 +348,58 @@ final class AppModel {
     func recheckPreview(_ grantID: Int64) {
         guard grants.contains(where: { $0.id == grantID }) else { return }
         refreshPlan(grantID)
+    }
+
+    func canMoveFinding(_ finding: Finding, grantID: Int64) -> Bool {
+        guard finding.action.isExecutable else { return false }
+        guard let plan = plans[grantID] ?? (try? engine?.plan(grantID: grantID)) else { return false }
+        return plan.preview.validity == .current
+    }
+
+    func moveConflictReason(grantID: Int64) -> String? {
+        guard let plan = plans[grantID] ?? (try? engine?.plan(grantID: grantID)) else { return nil }
+        guard plan.preview.validity == .outdated else { return nil }
+        if let problem = plan.preview.problems.first {
+            return problem.detail
+        }
+        return "The preview is outdated. Scan again before moving."
+    }
+
+    func moveFinding(_ finding: Finding, grantID: Int64) {
+        guard let engine, canMoveFinding(finding, grantID: grantID) else { return }
+        perform {
+            let outcome = try engine.moveFinding(grantID: grantID, findingID: finding.id)
+            mutationOutcomesByFindingID[finding.id] = outcome
+            if let itemID = outcome.custodyItemId {
+                mutationOutcomesByCustodyID[itemID] = outcome
+            }
+            view = try engine.view()
+            refreshPlan(grantID)
+            custodyItems = try engine.listCustody()
+        }
+    }
+
+    func restoreCustody(itemID: Int64) {
+        guard let engine else { return }
+        perform {
+            let outcome = try engine.restoreCustody(itemID: itemID)
+            mutationOutcomesByCustodyID[itemID] = outcome
+            if let findingID = outcome.findingId {
+                mutationOutcomesByFindingID[findingID] = outcome
+            }
+            view = try engine.view()
+            custodyItems = try engine.listCustody()
+            if let selectedGrantID {
+                refreshPlan(selectedGrantID)
+            }
+        }
+    }
+
+    func refreshCustody() {
+        guard let engine else { return }
+        perform {
+            custodyItems = try engine.listCustody()
+        }
     }
 
     func clearActivity() {

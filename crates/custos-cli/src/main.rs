@@ -15,7 +15,7 @@ use serde_json::json;
 #[command(
     name = "custos",
     version,
-    about = "Custos inventory and gated Go build-cache custody. Metadata-only; purge stays off.",
+    about = "Custos inventory and gated Go / Homebrew cache custody. Metadata-only; purge stays off.",
     after_help = "Examples:\n  custos scan\n  custos scan ~/Library/Caches\n  custos move\n  custos custody\n  custos restore\n\nInstall:\n  ./scripts/install-cli.sh"
 )]
 struct Cli {

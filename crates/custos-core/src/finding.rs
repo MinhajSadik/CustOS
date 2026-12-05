@@ -58,26 +58,32 @@ pub enum FindingKind {
     DatabaseFile,
     ClaudeDirectory,
     CodexDirectory,
+    CopilotDirectory,
     ClaudeScratchpad,
     SourceControlLink,
     Backup,
     SyncRoot,
     GoBuildCacheEntry,
+    ApplicationCacheDirectory,
+    HomebrewCachePruneEntry,
 }
 
 impl FindingKind {
-    pub const ALL: [FindingKind; 11] = [
+    pub const ALL: [FindingKind; 14] = [
         Self::SourceControlDirectory,
         Self::PackageOrBuildDirectory,
         Self::CredentialFile,
         Self::DatabaseFile,
         Self::ClaudeDirectory,
         Self::CodexDirectory,
+        Self::CopilotDirectory,
         Self::ClaudeScratchpad,
         Self::SourceControlLink,
         Self::Backup,
         Self::SyncRoot,
         Self::GoBuildCacheEntry,
+        Self::ApplicationCacheDirectory,
+        Self::HomebrewCachePruneEntry,
     ];
 
     pub fn from_identifier(identifier: &str) -> Option<Self> {
@@ -92,11 +98,14 @@ impl FindingKind {
             Self::DatabaseFile => "databaseFile",
             Self::ClaudeDirectory => "claudeDirectory",
             Self::CodexDirectory => "codexDirectory",
+            Self::CopilotDirectory => "copilotDirectory",
             Self::ClaudeScratchpad => "claudeScratchpad",
             Self::SourceControlLink => "sourceControlLink",
             Self::Backup => "backup",
             Self::SyncRoot => "syncRoot",
             Self::GoBuildCacheEntry => "goBuildCacheEntry",
+            Self::ApplicationCacheDirectory => "applicationCacheDirectory",
+            Self::HomebrewCachePruneEntry => "homebrewCachePruneEntry",
         }
     }
 
@@ -108,12 +117,25 @@ impl FindingKind {
         matches!(self, Self::CodexDirectory)
     }
 
+    pub fn is_copilot(self) -> bool {
+        matches!(self, Self::CopilotDirectory)
+    }
+
     pub fn is_go_build_cache(self) -> bool {
         matches!(self, Self::GoBuildCacheEntry)
     }
 
+    pub fn is_homebrew_cache(self) -> bool {
+        matches!(self, Self::HomebrewCachePruneEntry)
+    }
+
     pub fn is_protected_owner(self) -> bool {
-        !matches!(self, Self::PackageOrBuildDirectory)
+        !matches!(
+            self,
+            Self::PackageOrBuildDirectory
+                | Self::ApplicationCacheDirectory
+                | Self::HomebrewCachePruneEntry
+        )
     }
 
     pub fn requires_directory(self) -> bool {
@@ -122,8 +144,10 @@ impl FindingKind {
             Self::SourceControlDirectory
                 | Self::ClaudeDirectory
                 | Self::CodexDirectory
+                | Self::CopilotDirectory
                 | Self::PackageOrBuildDirectory
                 | Self::ClaudeScratchpad
+                | Self::ApplicationCacheDirectory
         )
     }
 }
@@ -132,7 +156,7 @@ pub const MUTATION_NOT_QUALIFIED_CODE: &str = "action.unavailable.mutation-not-q
 pub const MUTATION_NOT_QUALIFIED_DETAIL: &str = "Custos cannot move, quarantine, or delete this item. Safe mutation and recovery have not been qualified.";
 
 pub const MOVE_TO_CUSTODY_DETAIL: &str =
-    "Move this Go build-cache entry into recoverable custody on the same volume. A move does not free space.";
+    "Move this item into recoverable custody on the same volume. A move does not free space.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -228,11 +252,14 @@ mod tests {
                 FindingKind::DatabaseFile => 3,
                 FindingKind::ClaudeDirectory => 4,
                 FindingKind::CodexDirectory => 5,
-                FindingKind::ClaudeScratchpad => 6,
-                FindingKind::SourceControlLink => 7,
-                FindingKind::Backup => 8,
-                FindingKind::SyncRoot => 9,
-                FindingKind::GoBuildCacheEntry => 10,
+                FindingKind::CopilotDirectory => 6,
+                FindingKind::ClaudeScratchpad => 7,
+                FindingKind::SourceControlLink => 8,
+                FindingKind::Backup => 9,
+                FindingKind::SyncRoot => 10,
+                FindingKind::GoBuildCacheEntry => 11,
+                FindingKind::ApplicationCacheDirectory => 12,
+                FindingKind::HomebrewCachePruneEntry => 13,
             }
         }
         for (index, kind) in FindingKind::ALL.into_iter().enumerate() {

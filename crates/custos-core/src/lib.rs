@@ -5,6 +5,7 @@ pub mod contract;
 pub mod coverage;
 pub mod finding;
 pub mod go_cache;
+pub mod homebrew_cache;
 pub mod inventory;
 pub mod model;
 pub mod plan;
@@ -21,6 +22,10 @@ pub use finding::{Finding, FindingKind, LifecycleState, PlannedAction, Reason};
 pub use go_cache::{
     GoBuildCacheReducer, GoCacheFinish, TrimDecision, PRODUCER_VERSION as GO_CACHE_PRODUCER_VERSION,
 };
+pub use homebrew_cache::{
+    HomebrewCacheFinish, HomebrewCacheReducer, PruneDecision,
+    PRODUCER_VERSION as HOMEBREW_CACHE_PRODUCER_VERSION,
+};
 pub use inventory::{ActivityEvidence, AgentCount, AgentFamily, AgentLayout, AgentReducer, AgentReport};
 pub use model::{
     BlockSharing, CatalogEntry, DirectoryJob, EntryKind, FileFingerprint, FileIdentity, PathScope,
@@ -29,5 +34,5 @@ pub use model::{
 pub use plan::{CleanupPlan, PLAN_STATEMENT, PlanExclusions};
 pub use preview::{PreviewStatus, PreviewValidity, Revalidation, SnapshotCoverage};
 pub use reducer::{FindingReducer, apply_activity, sort_findings};
-pub use rules::{NameRule, ScratchpadRule};
+pub use rules::{ApplicationCacheRule, NameRule, ScratchpadRule};
 pub use snapshot::ScanSnapshot;

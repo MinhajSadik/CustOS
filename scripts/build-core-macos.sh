@@ -45,7 +45,15 @@ export MACOSX_DEPLOYMENT_TARGET=26.0
 libraries=""
 for target in $targets; do
     "$cargo_bin" build --manifest-path "$root/Cargo.toml" -p custos-ffi $profile_flag --target "$target"
-    libraries="$libraries $root/target/$target/$profile/libcustos_ffi.a"
+    lib="$root/target/$target/$profile/libcustos_ffi.a"
+    if [ ! -f "$lib" ]; then
+        lib="$(find "$root/target/$target/$profile/build" -path '*/custos-ffi/*/out/libcustos_ffi-*.a' -type f 2>/dev/null | head -n 1 || true)"
+    fi
+    if [ -z "$lib" ] || [ ! -f "$lib" ]; then
+        echo "build-core-macos: static library for $target was not produced." >&2
+        exit 1
+    fi
+    libraries="$libraries $lib"
 done
 staging="$root/target/macos-core/$profile"
 rm -rf "$staging"

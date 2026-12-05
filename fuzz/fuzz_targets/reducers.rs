@@ -6,11 +6,13 @@ use custos_core::{
 };
 use libfuzzer_sys::fuzz_target;
 
-const NAMES: [&str; 28] = [
-    ".git", "node_modules", ".env", ".claude", ".codex", "projects", "session.jsonl", "x.orphaned.jsonl",
-    "scratchpad", "claude-501", "memory", "sessions", "archived_sessions", "file-history", "auth.json",
-    "history.jsonl", "cache.sqlite", "DerivedData", "src", "Ünïcødé", "Library", "CloudStorage",
-    "Mobile Documents", ".dropbox", ".dropbox.cache", ".ODContainer-OneDrive", "2011-07-03-123456.backup", "a.bak",
+const NAMES: [&str; 36] = [
+    ".git", "node_modules", ".env", ".claude", ".codex", ".copilot", "projects", "session.jsonl",
+    "x.orphaned.jsonl", "scratchpad", "claude-501", "memory", "sessions", "archived_sessions",
+    "file-history", "auth.json", "history.jsonl", "cache.sqlite", "DerivedData", "src", "Ünïcødé",
+    "Library", "CloudStorage", "Mobile Documents", ".dropbox", ".dropbox.cache", ".ODContainer-OneDrive",
+    "2011-07-03-123456.backup", "a.bak", "session-state", "events.jsonl", "checkpoints", ".turbo",
+    ".pytest_cache", ".venv", "venv",
 ];
 
 fuzz_target!(|data: &[u8]| {
@@ -29,6 +31,7 @@ fuzz_target!(|data: &[u8]| {
         allocated_bytes: None,
         link_count: 1,
         modified_at: None,
+        changed_at: None,
         depth: 0,
     };
     findings.observe(&root_entry);
@@ -58,6 +61,7 @@ fuzz_target!(|data: &[u8]| {
             allocated_bytes: if chunk[3] % 5 == 0 { None } else { Some(i64::from(chunk[3]) * 4096) },
             link_count: u64::from(chunk[3] % 3) + 1,
             modified_at: Some(i64::from(chunk[3])),
+            changed_at: Some(i64::from(chunk[3])),
             depth: relative_path.matches('/').count() as u32 + 1,
         };
         findings.observe(&entry);
@@ -70,6 +74,7 @@ fuzz_target!(|data: &[u8]| {
     let processes = ProcessObservation {
         claude_name_observed: data.len() % 2 == 0,
         codex_name_observed: data.len() % 3 == 0,
+        copilot_name_observed: data.len() % 11 == 0,
         go_name_observed: data.len() % 7 == 0,
         failed: data.len() % 5 == 0,
     };
@@ -111,8 +116,10 @@ fuzz_target!(|data: &[u8]| {
             .count() as u64
     );
     assert!(plan.findings.iter().all(|finding| {
-        if finding.kind == FindingKind::GoBuildCacheEntry
-            && finding.state == LifecycleState::VerifiedDisposable
+        if matches!(
+            finding.kind,
+            FindingKind::GoBuildCacheEntry | FindingKind::HomebrewCachePruneEntry
+        ) && finding.state == LifecycleState::VerifiedDisposable
         {
             finding.action.is_executable()
         } else {

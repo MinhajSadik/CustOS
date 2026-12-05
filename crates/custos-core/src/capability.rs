@@ -36,7 +36,7 @@ impl Capability {
         if crate::contract::MUTATION_ENABLED {
             Self::available(
                 "Cleanup actions",
-                "Go build-cache trim entries can be moved into recoverable same-volume custody and restored. Purge stays disabled.",
+                "Go build-cache trim entries and Homebrew download-cache age-prune entries can be moved into recoverable same-volume custody and restored. Purge stays disabled.",
             )
         } else {
             Self::unavailable(

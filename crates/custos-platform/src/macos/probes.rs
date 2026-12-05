@@ -86,6 +86,7 @@ pub(crate) fn observe(table: &[u8], own_pid: i32, own_command: Option<&[u8]>) ->
     let failed = ProcessObservation {
         claude_name_observed: false,
         codex_name_observed: false,
+        copilot_name_observed: false,
         go_name_observed: false,
         failed: true,
     };
@@ -109,6 +110,9 @@ pub(crate) fn observe(table: &[u8], own_pid: i32, own_command: Option<&[u8]>) ->
         if record.command.eq_ignore_ascii_case(b"codex") {
             observation.codex_name_observed = true;
         }
+        if record.command.eq_ignore_ascii_case(b"copilot") {
+            observation.copilot_name_observed = true;
+        }
         if record.command.eq_ignore_ascii_case(b"go") {
             observation.go_name_observed = true;
         }
@@ -121,6 +125,7 @@ pub fn process_observation() -> ProcessObservation {
         return ProcessObservation {
             claude_name_observed: false,
             codex_name_observed: false,
+            copilot_name_observed: false,
             go_name_observed: false,
             failed: true,
         };
@@ -170,7 +175,20 @@ mod tests {
         assert!(!observation.failed);
         assert!(observation.claude_name_observed);
         assert!(!observation.codex_name_observed);
+        assert!(!observation.copilot_name_observed);
         assert!(observation.go_name_observed);
+    }
+
+    #[test]
+    fn copilot_name_matches_whole_command_only() {
+        let mut table = record(10, b"me");
+        table.extend(record(11, b"Copilot"));
+        table.extend(record(12, b"copilot-helper"));
+        let observation = observe(&table, 10, Some(b"me"));
+        assert!(observation.copilot_name_observed);
+        table = record(10, b"me");
+        table.extend(record(11, b"github-copilot"));
+        assert!(!observe(&table, 10, Some(b"me")).copilot_name_observed);
     }
 
     #[test]

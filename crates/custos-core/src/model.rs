@@ -80,6 +80,7 @@ pub struct CatalogEntry {
     pub allocated_bytes: Option<i64>,
     pub link_count: u64,
     pub modified_at: Option<i64>,
+    pub changed_at: Option<i64>,
     pub depth: u32,
     pub sharing: BlockSharing,
 }
@@ -243,6 +244,7 @@ mod tests {
             allocated_bytes: allocated,
             link_count: 1,
             modified_at: None,
+            changed_at: None,
             depth: 1,
         }
     }

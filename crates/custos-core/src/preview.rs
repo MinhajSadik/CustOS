@@ -59,6 +59,7 @@ fn uses_family(snapshot: &ScanSnapshot, family: AgentFamily) -> bool {
     let in_findings = snapshot.findings.iter().any(|finding| match family {
         AgentFamily::ClaudeCode => finding.kind.is_claude(),
         AgentFamily::Codex => finding.kind.is_codex(),
+        AgentFamily::CopilotCli => finding.kind.is_copilot(),
     });
     in_findings || snapshot.agents.iter().any(|agent| agent.family == family)
 }
@@ -75,13 +76,15 @@ fn activity_changed(snapshot: &ScanSnapshot, current: ProcessObservation) -> boo
     let before = snapshot.processes;
     let claude = uses_family(snapshot, AgentFamily::ClaudeCode);
     let codex = uses_family(snapshot, AgentFamily::Codex);
+    let copilot = uses_family(snapshot, AgentFamily::CopilotCli);
     let go_cache = uses_go_cache(snapshot);
-    if !claude && !codex && !go_cache {
+    if !claude && !codex && !copilot && !go_cache {
         return false;
     }
     before.failed != current.failed
         || (claude && before.claude_name_observed != current.claude_name_observed)
         || (codex && before.codex_name_observed != current.codex_name_observed)
+        || (copilot && before.copilot_name_observed != current.copilot_name_observed)
         || (go_cache && before.go_name_observed != current.go_name_observed)
 }
 
@@ -397,6 +400,21 @@ mod tests {
             Revalidation {
                 processes: codex_started,
                 ..same_as_scan(&codex)
+            },
+            0,
+        );
+        assert_eq!(status.validity, PreviewValidity::Outdated);
+        assert!(status.has_reason("freshness.activity-changed"));
+        let copilot = snapshot(&[FindingKind::CopilotDirectory], Vec::new());
+        let status = PreviewStatus::evaluate(
+            Some((&copilot, 1)),
+            0,
+            Revalidation {
+                processes: ProcessObservation {
+                    copilot_name_observed: true,
+                    ..ProcessObservation::default()
+                },
+                ..same_as_scan(&copilot)
             },
             0,
         );

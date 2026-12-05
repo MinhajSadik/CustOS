@@ -37,7 +37,7 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(CustosEngine.abiVersion, CustosEngine.expectedABIVersion)
         let build = try CustosEngine.buildInfo()
         XCTAssertTrue(build.mutationEnabled)
-        XCTAssertEqual(build.ruleVersion, "custos.rules.v3")
+        XCTAssertEqual(build.ruleVersion, "custos.rules.v7")
         XCTAssertEqual(build.maximumDirectoryWorkers, 2)
         XCTAssertTrue(build.planStatement.contains("Purge is not available"))
         let host = try CustosEngine.hostFacts()
@@ -222,5 +222,98 @@ final class BridgeTests: XCTestCase {
         }
         let engine = try CustosEngine(stateDirectory: directory)
         XCTAssertTrue(engine.initialView.canPersist)
+    }
+
+    private func touchMtime(_ url: URL, stamp: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/touch")
+        process.arguments = ["-t", stamp, url.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    private func writeGoCache(in tree: URL) throws -> URL {
+        let cache = tree.appendingPathComponent("go-build", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try write("Go build cache", cache.appendingPathComponent("README"))
+        try write("0", cache.appendingPathComponent("trim.txt"))
+        try write("", cache.appendingPathComponent("log.txt"))
+        for index in 0...255 {
+            let folder = cache.appendingPathComponent(String(format: "%02x", index), isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let name = String(repeating: "b", count: 64) + "-a"
+        let entry = cache.appendingPathComponent("ab", isDirectory: true).appendingPathComponent(name)
+        try write("old-cache-bytes", entry)
+        try touchMtime(entry, stamp: "202001010000")
+        return entry
+    }
+
+    func testGoTrimEntryMovesRestoresAndListsCustody() throws {
+        let state = try makeTemp()
+        let tree = try makeTemp()
+        let entry = try writeGoCache(in: tree)
+        let engine = try CustosEngine(stateDirectory: state)
+        let grant = try engine.addGrant(path: tree.path).grantId
+        XCTAssertTrue(try engine.scan(grantID: grant) { _ in }.outcome.accepted)
+        let plan = try engine.plan(grantID: grant)
+        XCTAssertGreaterThanOrEqual(plan.executableCount, 1)
+        XCTAssertFalse(plan.preview.executionEligible)
+        let finding = try XCTUnwrap(plan.findings.first { $0.kind == .goBuildCacheEntry })
+        XCTAssertTrue(finding.action.isExecutable)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: entry.path))
+
+        let moved = try engine.moveFinding(grantID: grant, findingID: finding.id)
+        XCTAssertEqual(moved.status, .moved)
+        let itemID = try XCTUnwrap(moved.custodyItemId)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: entry.path))
+
+        let listed = try engine.listCustody()
+        XCTAssertEqual(listed.count, 1)
+        XCTAssertEqual(listed[0].id, itemID)
+        XCTAssertEqual(listed[0].state, .custodyConfirmed)
+        XCTAssertTrue(listed[0].state.isRestorable)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: listed[0].custodyPath))
+
+        let restored = try engine.restoreCustody(itemID: itemID)
+        XCTAssertEqual(restored.status, .restored)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: entry.path))
+        XCTAssertEqual(try String(contentsOf: entry, encoding: .utf8), "old-cache-bytes")
+        XCTAssertEqual(try engine.listCustody().first?.state, .restored)
+    }
+
+    func testReplacedGoEntryIsSkippedBeforeRename() throws {
+        let state = try makeTemp()
+        let tree = try makeTemp()
+        let entry = try writeGoCache(in: tree)
+        let engine = try CustosEngine(stateDirectory: state)
+        let grant = try engine.addGrant(path: tree.path).grantId
+        XCTAssertTrue(try engine.scan(grantID: grant) { _ in }.outcome.accepted)
+        let finding = try XCTUnwrap(try engine.plan(grantID: grant).findings.first { $0.kind == .goBuildCacheEntry })
+        try FileManager.default.removeItem(at: entry)
+        try write("replaced-after-scan", entry)
+        let outcome = try engine.moveFinding(grantID: grant, findingID: finding.id)
+        XCTAssertEqual(outcome.status, .skipped)
+        XCTAssertEqual(try String(contentsOf: entry, encoding: .utf8), "replaced-after-scan")
+    }
+
+    func testRestoreReportsOccupiedIdenticalDestination() throws {
+        let state = try makeTemp()
+        let tree = try makeTemp()
+        let entry = try writeGoCache(in: tree)
+        let engine = try CustosEngine(stateDirectory: state)
+        let grant = try engine.addGrant(path: tree.path).grantId
+        XCTAssertTrue(try engine.scan(grantID: grant) { _ in }.outcome.accepted)
+        let finding = try XCTUnwrap(try engine.plan(grantID: grant).findings.first { $0.kind == .goBuildCacheEntry })
+        let moved = try engine.moveFinding(grantID: grant, findingID: finding.id)
+        let itemID = try XCTUnwrap(moved.custodyItemId)
+        try write("old-cache-bytes", entry)
+        try touchMtime(entry, stamp: "202001010000")
+        let occupied = try engine.restoreCustody(itemID: itemID)
+        XCTAssertEqual(occupied.status, .occupiedIdentical)
+        XCTAssertEqual(occupied.detail, "The destination name is occupied by identical content. Custody was kept.")
+        XCTAssertEqual(try engine.listCustody().first?.state, .occupiedIdentical)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(engine.listCustody().first).custodyPath))
     }
 }

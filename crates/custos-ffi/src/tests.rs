@@ -59,7 +59,7 @@ fn reports_version_build_info_and_host_facts() {
     assert_eq!(custos_abi_version(), CUSTOS_ABI_VERSION);
     let info = take(custos_build_info_json());
     assert_eq!(info["mutationEnabled"], true);
-    assert_eq!(info["ruleVersion"], "custos.rules.v3");
+    assert_eq!(info["ruleVersion"], "custos.rules.v7");
     assert_eq!(info["maximumDirectoryWorkers"], 2);
     let capabilities = take(custos_capabilities_json());
     let names: Vec<&str> = capabilities

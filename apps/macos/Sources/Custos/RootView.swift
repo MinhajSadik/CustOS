@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationSplitView {
@@ -15,9 +16,18 @@ struct RootView: View {
             .listStyle(.sidebar)
         } detail: {
             detail
+                .id(model.section)
+                .transition(paneTransition)
                 .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Palette.bg)
         }
+        .tint(Palette.accent)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.section)
         .onAppear { model.registerWindowOpener(openWindow) }
+    }
+
+    private var paneTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8))
     }
 
     @ViewBuilder
@@ -37,84 +47,159 @@ struct OverviewPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 0) {
                 header
-                if let blockingError = model.blockingError {
-                    Notice(text: blockingError, symbol: "exclamationmark.triangle")
-                }
-                if let notice = model.notice {
-                    Notice(text: notice, symbol: "info.circle")
-                }
-                if model.grants.isEmpty {
-                    ContentUnavailableView {
-                        Label("No folder granted", systemImage: "folder.badge.plus")
-                    } description: {
-                        Text("Choose a folder to inventory. Custos reads names, sizes, and identifiers. It does not read file contents, and it does not delete anything.")
-                    } actions: {
-                        Button("Choose Folder") { model.chooseFolders() }
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(!model.isAvailable)
+                VStack(alignment: .leading, spacing: 20) {
+                    if let blockingError = model.blockingError {
+                        Notice(text: blockingError, symbol: "exclamationmark.triangle")
                     }
-                } else {
-                    grantPicker
-                    scanControls
+                    if let notice = model.notice {
+                        Notice(text: notice, symbol: "info.circle")
+                    }
+
+                    ShellHero(title: ProductCopy.overviewHero, subtitle: ProductCopy.overviewSubtitle) {
+                        if model.grants.isEmpty {
+                            Button("Choose Folder") { model.chooseFolders() }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Palette.accent)
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(!model.isAvailable)
+                        } else {
+                            controlBar
+                        }
+                    }
+
+                    PromiseStrip(items: ProductCopy.promises)
+
                     if let snapshot = model.selectedSnapshot {
+                        headline(snapshot)
                         coverage(snapshot)
                         storage(snapshot)
                         volume(snapshot)
-                    } else if case .idle = model.phase {
-                        Text("This folder has not been scanned in this session.")
-                            .foregroundStyle(.secondary)
+                    } else {
+                        StructuralPreview(rows: ProductCopy.readingPreview)
+                        if model.selectedGrant != nil, case .idle = model.phase {
+                            SoftEmptyCopy(text: "\(folderName) is granted. Run Scan to produce the first reading for this session.")
+                        } else if model.grants.isEmpty {
+                            SoftEmptyCopy(text: "Grant a folder when you are ready. Until then, this shell shows how Custos reads disk — calmly, offline, and without deletion.")
+                        }
                     }
+
+                    host
                 }
-                host
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("Overview")
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Inventory")
-                .font(.title2)
-            Text("This version lists what is in the folders you grant. Go build-cache trim entries can be moved into recoverable custody through the CLI or C ABI. Purge stays off.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var grantPicker: some View {
-        Picker("Folder", selection: $model.selectedGrantID) {
-            ForEach(model.grants) { grant in
-                Text(grant.path).tag(Optional(grant.id))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Custos")
+                    .font(Typeface.wordmark(.largeTitle))
+                    .tracking(-0.5)
+                    .foregroundStyle(Palette.text)
+                Spacer()
+                Label("Local · Offline", systemImage: "lock.shield")
+                    .font(.caption)
+                    .foregroundStyle(Palette.accentEmphasis)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Palette.accentWash, in: Capsule())
+                    .accessibilityLabel("Local and offline. There is no account and no network service.")
+            }
+            Text("Sees your disk. Deletes nothing.")
+                .font(.callout)
+                .foregroundStyle(Palette.textSecondary)
+            if case .scanning(let visited) = model.phase {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Visited \(visited) entries")
+                        .font(Typeface.figures(.callout))
+                        .foregroundStyle(Palette.textSecondary)
+                        .scanPulse(active: true)
+                        .accessibilityLabel("Scan in progress. Visited \(visited) entries.")
+                }
+                .padding(.top, 4)
             }
         }
-        .pickerStyle(.menu)
-        .accessibilityLabel("Granted folder")
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [Palette.surface, Palette.accentWash],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Palette.hairline).frame(height: 1)
+        }
     }
 
-    private var scanControls: some View {
-        HStack {
+    private var controlBar: some View {
+        HStack(spacing: 10) {
+            Picker("Folder", selection: $model.selectedGrantID) {
+                ForEach(model.grants) { grant in
+                    Text(grant.path).tag(Optional(grant.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .accessibilityLabel("Granted folder")
             Button("Scan") { model.scanSelected() }
+                .buttonStyle(.borderedProminent)
+                .tint(Palette.accent)
                 .disabled(model.isScanning || model.selectedGrant == nil || !model.isAvailable)
                 .keyboardShortcut("r", modifiers: .command)
             Button("Cancel") { model.cancelScan() }
                 .disabled(!model.isScanning)
                 .keyboardShortcut(.cancelAction)
-            if case .scanning(let visited) = model.phase {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Visited \(visited) entries")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Scan in progress. Visited \(visited) entries.")
-            }
-            Spacer()
             Button("Choose Folder") { model.chooseFolders() }
                 .disabled(!model.isAvailable)
+            Spacer(minLength: 0)
         }
+    }
+
+    private func headline(_ snapshot: ScanSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(ByteText.binary(snapshot.totals.uniqueAllocatedBytes))
+                    .font(Typeface.hero(.largeTitle))
+                    .foregroundStyle(Palette.text)
+                    .accessibilityLabel("Unique allocated bytes \(ByteText.binary(snapshot.totals.uniqueAllocatedBytes))")
+                StateBadge(coverageBadge)
+            }
+            Text("Unique allocated for \(folderName). Allocated blocks reported for each unique regular file. This is not space Custos can reclaim.")
+                .font(.callout)
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let available = snapshot.volume.availableBytes {
+                Text("Volume available \(ByteText.binary(available))")
+                    .font(Typeface.figures(.callout))
+                    .foregroundStyle(Palette.textSecondary)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var folderName: String {
+        guard let path = model.selectedGrant?.path else { return "this folder" }
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    private var coverageBadge: StateStyle {
+        let outdated = model.selectedGrantID.flatMap { model.plan(for: $0)?.preview.validity } == .outdated
+        if outdated {
+            return StateStyle(title: "Outdated", symbol: "exclamationmark.triangle", tint: Palette.caution)
+        }
+        if model.selectedSnapshot?.isComplete == true {
+            return StateStyle(title: "Complete", symbol: "checkmark.circle", tint: Palette.held)
+        }
+        return StateStyle(title: "Partial", symbol: "exclamationmark.triangle", tint: Palette.caution)
     }
 
     private func coverage(_ snapshot: ScanSnapshot) -> some View {
@@ -245,6 +330,10 @@ struct Notice: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .background(Palette.accentWash, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Palette.hairline, lineWidth: 1)
+        )
     }
 }

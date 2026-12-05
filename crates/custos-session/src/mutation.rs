@@ -146,15 +146,18 @@ pub(crate) fn split_relative_path(relative_path: &str) -> Result<(&str, &str), S
     Ok((parent, name))
 }
 
-pub(crate) fn require_executable_go(finding: &Finding) -> Result<(), SessionError> {
+pub(crate) fn require_executable_move(finding: &Finding) -> Result<(), SessionError> {
     if !MUTATION_ENABLED {
         return Err(SessionError::Mutation(
             "Mutation is disabled in this build.".to_owned(),
         ));
     }
-    if finding.kind != FindingKind::GoBuildCacheEntry {
+    if !matches!(
+        finding.kind,
+        FindingKind::GoBuildCacheEntry | FindingKind::HomebrewCachePruneEntry
+    ) {
         return Err(SessionError::Mutation(
-            "Only Go build-cache trim entries can be moved in this build.".to_owned(),
+            "Only Go build-cache trim entries and Homebrew download-cache age-prune entries can be moved in this build.".to_owned(),
         ));
     }
     if finding.state != LifecycleState::VerifiedDisposable {
@@ -170,7 +173,7 @@ pub(crate) fn require_executable_go(finding: &Finding) -> Result<(), SessionErro
     Ok(())
 }
 
-pub(crate) fn move_go_entry(
+pub(crate) fn move_qualified_entry(
     state_directory: &Path,
     grant_id: i64,
     grant_path: &str,
@@ -178,8 +181,8 @@ pub(crate) fn move_go_entry(
     go_running: bool,
     now_ms: i64,
 ) -> Result<MutationOutcome, SessionError> {
-    require_executable_go(finding)?;
-    if go_running {
+    require_executable_move(finding)?;
+    if finding.kind == FindingKind::GoBuildCacheEntry && go_running {
         return Ok(MutationOutcome::refused(
             None,
             Some(finding.id.clone()),

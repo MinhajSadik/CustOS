@@ -4,7 +4,7 @@ use crate::contract::RULE_VERSION;
 use crate::coverage::ProcessObservation;
 use crate::finding::{Finding, FindingKind, LifecycleState, PlannedAction, Reason};
 use crate::model::{CatalogEntry, EntryKind};
-use crate::rules::{NameRule, PlaceRule, ProtectedPlace, ScratchpadRule};
+use crate::rules::{ApplicationCacheRule, NameRule, PlaceRule, ProtectedPlace, ScratchpadRule};
 use crate::text::proper_ancestors;
 
 #[derive(Debug, Clone)]
@@ -96,6 +96,14 @@ impl FindingReducer {
                 Reason::new(
                     "review.package-or-build-directory",
                     "The directory name is a common package or build cache. That does not prove the contents are disposable, so Custos will not remove them.",
+                ),
+            ),
+            _ if ApplicationCacheRule::matches(&entry.relative_path, &self.root_path, is_directory) => (
+                FindingKind::ApplicationCacheDirectory,
+                LifecycleState::ReviewRequired,
+                Reason::new(
+                    "review.application-cache-directory",
+                    "This directory sits directly under Library/Caches, the usual macOS application-cache location. That layout does not name a disposable subset or a recovery path, so Custos will not remove it.",
                 ),
             ),
             _ if ScratchpadRule::matches(
@@ -222,6 +230,10 @@ fn directory_reason(kind: FindingKind) -> Reason {
             "protected.codex-state",
             "This is Codex configuration or local state. History and credentials stay protected. Contents were not read.",
         ),
+        FindingKind::CopilotDirectory => Reason::new(
+            "protected.copilot-state",
+            "This is GitHub Copilot CLI configuration or local state. Session history, settings, and credentials stay protected. Contents were not read.",
+        ),
         _ => Reason::new("protected.directory", "This directory stays protected."),
     }
 }
@@ -261,7 +273,8 @@ pub fn apply_activity(findings: &mut [Finding], processes: &ProcessObservation) 
     for finding in findings.iter_mut() {
         let claude = finding.kind.is_claude() && processes.claude_name_observed;
         let codex = finding.kind.is_codex() && processes.codex_name_observed;
-        if claude || codex {
+        let copilot = finding.kind.is_copilot() && processes.copilot_name_observed;
+        if claude || codex || copilot {
             finding.state = LifecycleState::ActiveHold;
             finding.reasons.push(Reason::new(
                 ACTIVITY_OBSERVED_CODE,
@@ -291,6 +304,7 @@ mod tests {
             },
             link_count: 1,
             modified_at: None,
+            changed_at: None,
             depth: path.matches('/').count() as u32 + 1,
         }
     }
@@ -420,6 +434,64 @@ mod tests {
     }
 
     #[test]
+    fn library_caches_children_are_review_only_application_caches() {
+        let mut reducer = FindingReducer::new("/Users/someone");
+        reducer.observe(&entry("Library", EntryKind::Directory, 1));
+        reducer.observe(&entry("Library/Caches", EntryKind::Directory, 2));
+        reducer.observe(&entry("Library/Caches/com.example.app", EntryKind::Directory, 3));
+        reducer.observe(&entry(
+            "Library/Caches/com.example.app/blob",
+            EntryKind::Regular,
+            4,
+        ));
+        reducer.observe(&entry("Library/Caches/com.example.app/.env", EntryKind::Regular, 5));
+        reducer.observe(&entry("Library/Caches/go-build", EntryKind::Directory, 6));
+        reducer.observe(&entry("Projects/Caches/com.other.app", EntryKind::Directory, 7));
+        let findings = reducer.snapshot();
+        let summary: Vec<(&str, FindingKind, LifecycleState, &str)> = findings
+            .iter()
+            .map(|finding| {
+                (
+                    finding.relative_path.as_str(),
+                    finding.kind,
+                    finding.state,
+                    finding.reasons[0].code.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "Library/Caches/com.example.app",
+                    FindingKind::ApplicationCacheDirectory,
+                    LifecycleState::ReviewRequired,
+                    "review.application-cache-directory"
+                ),
+                (
+                    "Library/Caches/com.example.app/.env",
+                    FindingKind::CredentialFile,
+                    LifecycleState::Retained,
+                    "protected.credential-name"
+                ),
+                (
+                    "Library/Caches/go-build",
+                    FindingKind::PackageOrBuildDirectory,
+                    LifecycleState::ReviewRequired,
+                    "review.package-or-build-directory"
+                ),
+            ]
+        );
+        let app = findings
+            .iter()
+            .find(|finding| finding.relative_path == "Library/Caches/com.example.app")
+            .expect("app cache");
+        assert_eq!(app.item_count, 2);
+        assert_eq!(app.named_logical_bytes, 10);
+        assert!(!app.action.is_executable());
+    }
+
+    #[test]
     fn nested_owner_uses_longest_prefix() {
         let mut reducer = FindingReducer::new("/root");
         reducer.observe(&entry("a/.claude", EntryKind::Directory, 1));
@@ -442,6 +514,7 @@ mod tests {
             &ProcessObservation {
                 claude_name_observed: true,
                 codex_name_observed: false,
+                copilot_name_observed: false,
                 go_name_observed: false,
                 failed: false,
             },

@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 use custos_core::{
     ActivityEvidence, AgentFamily, AgentLayout, CleanupPlan, CoverageGap, CoverageNote, DirectoryJob,
     FindingKind, HostFacts, LifecycleState, PlanExclusions, PreviewStatus, ProcessObservation, Revalidation,
-    RootState, ScanBudget, ScanSnapshot, VolumeReading,
+    RootState, ScanBudget, ScanSnapshot, VolumeReading, HOMEBREW_CACHE_PRODUCER_VERSION,
 };
+use custos_core::homebrew_cache::PRUNE_AGE_SECONDS;
 use custos_platform::{MacPlatform, MacRoot};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform, scan};
 
@@ -167,6 +168,19 @@ fn agent_layouts_are_metadata_only_and_caches_stay_inactionable() {
     write(&root.join(".codex/auth.json"), "auth");
     write(&root.join(".codex/config.toml"), "config");
     write(&root.join(".codex/sessions/2026/12/01/rollout.jsonl"), "thread");
+    write(&root.join(".copilot/config.json"), "CANARY_COPILOT_CONFIG");
+    write(&root.join(".copilot/settings.json"), "{}");
+    write(&root.join(".copilot/session-store.db"), "store");
+    write(
+        &root.join(".copilot/session-state/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/events.jsonl"),
+        "events",
+    );
+    write(
+        &root.join(
+            ".copilot/session-state/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/checkpoints/plan.md",
+        ),
+        "checkpoint",
+    );
     write(
         &root.join("claude-501/demo/session/scratchpad/draft.txt"),
         "draft",
@@ -174,13 +188,25 @@ fn agent_layouts_are_metadata_only_and_caches_stay_inactionable() {
     write(&root.join("scratchpad/note.txt"), "not-a-scratchpad");
     write(&root.join("node_modules/leftpad/index.js"), "package");
     write(&root.join("node_modules/.env"), "token");
+    write(&root.join(".turbo/cache.bin"), "turbo");
+    write(&root.join(".parcel-cache/content"), "parcel");
+    write(&root.join(".pytest_cache/v/cache"), "pytest");
+    write(&root.join(".venv/bin/python"), "python");
+    write(&root.join("venv/lib/site.py"), "venv");
+    write(&root.join(".angular/cache/x"), "angular");
+    write(&root.join(".nuxt/dist/x"), "nuxt");
+    write(&root.join(".output/server/x"), "output");
+    write(&root.join(".svelte-kit/output/x"), "svelte");
     write(&root.join(".git/HEAD"), "ref: refs/heads/main");
     write(&root.join(".env"), "keep");
+    write(&root.join("target/debug/app"), "ambiguous-target");
+    write(&root.join("dist/index.js"), "ambiguous-dist");
 
     let snapshot = run(root);
     let summary = snapshot.textual_summary();
     assert!(!summary.contains("CANARY_TRANSCRIPT"));
     assert!(!summary.contains("CANARY_CODEX_HISTORY"));
+    assert!(!summary.contains("CANARY_COPILOT_CONFIG"));
     assert!(!summary.contains("token"));
     let count = |report: &custos_core::AgentReport, label: &str| {
         report
@@ -212,6 +238,20 @@ fn agent_layouts_are_metadata_only_and_caches_stay_inactionable() {
             .iter()
             .any(|reason| reason.code == "agent.codex.session-directory-unconfirmed")
     );
+    let copilot = snapshot
+        .agents
+        .iter()
+        .find(|agent| agent.family == AgentFamily::CopilotCli && agent.layout == AgentLayout::StateHome)
+        .expect("copilot state home");
+    assert_eq!(count(copilot, "Session directories"), Some(1));
+    assert_eq!(count(copilot, "Session event logs"), Some(1));
+    assert_eq!(count(copilot, "Checkpoint directories"), Some(1));
+    assert!(
+        copilot
+            .evidence
+            .iter()
+            .any(|reason| reason.code == "agent.copilot.session-state-present")
+    );
     assert!(
         snapshot
             .agents
@@ -234,9 +274,46 @@ fn agent_layouts_are_metadata_only_and_caches_stay_inactionable() {
         == LifecycleState::ReviewRequired));
     assert!(has("node_modules/.env", &|finding| finding.state
         == LifecycleState::Retained));
+    assert!(has(".turbo", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+            && finding.state == LifecycleState::ReviewRequired
+            && !finding.action.is_executable()
+    }));
+    assert!(has(".parcel-cache", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory && !finding.action.is_executable()
+    }));
+    assert!(has(".pytest_cache", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+    }));
+    assert!(has(".venv", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+    }));
+    assert!(has("venv", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+    }));
+    assert!(has(".angular", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+    }));
+    assert!(has(".nuxt", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+    }));
+    assert!(has(".output", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+    }));
+    assert!(has(".svelte-kit", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+    }));
+    assert!(has(".copilot", &|finding| {
+        finding.kind == FindingKind::CopilotDirectory
+            && finding.state == LifecycleState::Retained
+            && !finding.action.is_executable()
+    }));
+    assert!(!has("target", &|_| true));
+    assert!(!has("dist", &|_| true));
     assert!(has(".git", &|finding| finding.kind
         == FindingKind::SourceControlDirectory));
     assert!(has(".env", &|finding| finding.kind == FindingKind::CredentialFile));
+    assert_eq!(snapshot.executable_findings(), 0);
     let preview = PreviewStatus::evaluate(Some((&snapshot, 1)), 0, Revalidation::at_scan(&snapshot), 0);
     let plan = CleanupPlan::make(
         &snapshot.findings,
@@ -251,6 +328,62 @@ fn agent_layouts_are_metadata_only_and_caches_stay_inactionable() {
         plan.findings
             .iter()
             .any(|finding| finding.relative_path == ".env")
+    );
+}
+
+#[test]
+fn library_caches_children_are_review_only_application_caches() {
+    let temp = tempfile::tempdir().expect("root");
+    let root = temp.path();
+    write(
+        &root.join("Library/Caches/com.example.app/CANARY_CACHE_BLOB"),
+        "cache-bytes",
+    );
+    write(&root.join("Library/Caches/com.example.app/.env"), "secret");
+    write(&root.join("Library/Caches/go-build/README"), "Go build cache");
+    write(
+        &root.join("Projects/Caches/com.other.app/blob"),
+        "not-under-library",
+    );
+    write(&root.join("Library/Application Support/com.example.app/data"), "support");
+
+    let snapshot = run(root);
+    assert!(!snapshot.textual_summary().contains("CANARY_CACHE_BLOB"));
+    assert!(!snapshot.textual_summary().contains("secret"));
+    let has = |path: &str, check: &dyn Fn(&custos_core::Finding) -> bool| {
+        snapshot
+            .findings
+            .iter()
+            .any(|finding| finding.relative_path == path && check(finding))
+    };
+    assert!(has("Library/Caches/com.example.app", &|finding| {
+        finding.kind == FindingKind::ApplicationCacheDirectory
+            && finding.state == LifecycleState::ReviewRequired
+            && !finding.action.is_executable()
+            && finding
+                .reasons
+                .iter()
+                .any(|reason| reason.code == "review.application-cache-directory")
+    }));
+    assert!(has("Library/Caches/com.example.app/.env", &|finding| {
+        finding.kind == FindingKind::CredentialFile && finding.state == LifecycleState::Retained
+    }));
+    assert!(has("Library/Caches/go-build", &|finding| {
+        finding.kind == FindingKind::PackageOrBuildDirectory
+            && finding.state == LifecycleState::ReviewRequired
+            && !finding.action.is_executable()
+    }));
+    assert!(!has("Library/Caches", &|_| true));
+    assert!(!has("Projects/Caches/com.other.app", &|_| true));
+    assert!(!has("Library/Application Support/com.example.app", &|_| true));
+    assert_eq!(snapshot.executable_findings(), 0);
+    let preview = PreviewStatus::evaluate(Some((&snapshot, 1)), 0, Revalidation::at_scan(&snapshot), 0);
+    let plan = CleanupPlan::make(&snapshot.findings, &PlanExclusions::default(), preview);
+    assert_eq!(plan.executable_count, 0);
+    assert!(
+        plan.findings.iter().all(|finding| !finding.action.is_executable()),
+        "{:?}",
+        plan.findings
     );
 }
 
@@ -482,9 +615,7 @@ fn observed_agent_process_puts_agent_findings_on_hold() {
     let mut platform = Instrumented::new(Duration::ZERO);
     platform.processes = ProcessObservation {
         claude_name_observed: true,
-        codex_name_observed: false,
-        go_name_observed: false,
-        failed: false,
+        ..ProcessObservation::default()
     };
     let snapshot = scan(
         &platform,
@@ -966,4 +1097,138 @@ fn an_acl_that_changes_access_to_the_root_changes_its_state() {
             "after removing deny {entry}"
         );
     }
+}
+
+struct HomebrewTimestampPatch {
+    inner: MacPlatform,
+    aged_paths: Vec<String>,
+    now_secs: i64,
+}
+
+impl ScanPlatform for HomebrewTimestampPatch {
+    type Root = MacRoot;
+
+    fn prepare_root(&self, path: &str) -> Result<PreparedRoot<MacRoot>, CoverageGap> {
+        self.inner.prepare_root(path)
+    }
+
+    fn list(&self, root: &MacRoot, job: &DirectoryJob, cancel: &CancelToken) -> DirectoryPage {
+        let mut page = self.inner.list(root, job, cancel);
+        let aged = self.now_secs - PRUNE_AGE_SECONDS - 60;
+        for entry in &mut page.entries {
+            if self.aged_paths.iter().any(|path| path == &entry.relative_path) {
+                entry.modified_at = Some(aged);
+                entry.changed_at = Some(aged);
+            }
+        }
+        page
+    }
+
+    fn volume(&self, path: &str) -> VolumeReading {
+        self.inner.volume(path)
+    }
+
+    fn processes(&self) -> ProcessObservation {
+        ProcessObservation::default()
+    }
+
+    fn host(&self) -> HostFacts {
+        self.inner.host()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.now_secs.saturating_mul(1000)
+    }
+}
+
+#[test]
+fn homebrew_cache_age_prune_entries_are_moveable() {
+    let temp = tempfile::tempdir().expect("root");
+    let root = temp.path();
+    let cache = root.join("Library/Caches/Homebrew");
+    fs::create_dir_all(cache.join("downloads")).expect("downloads");
+    fs::create_dir_all(cache.join("Cask")).expect("cask");
+    write(&cache.join("wget--1.21.4"), "old-bottle");
+    write(&cache.join("curl--8.0.0"), "recent-bottle");
+    write(&cache.join("Cask/app--1.0.dmg"), "old-cask");
+    write(&cache.join(".cleaned"), "0");
+    write(&cache.join("linkage.db"), "db");
+    write(&root.join("Library/Caches/com.example.app/blob"), "other");
+
+    let now_secs = 1_700_000_000i64;
+    let platform = HomebrewTimestampPatch {
+        inner: MacPlatform::new(),
+        aged_paths: vec![
+            "Library/Caches/Homebrew/wget--1.21.4".to_owned(),
+            "Library/Caches/Homebrew/Cask/app--1.0.dmg".to_owned(),
+            "Library/Caches/Homebrew/.cleaned".to_owned(),
+            "Library/Caches/Homebrew/linkage.db".to_owned(),
+        ],
+        now_secs,
+    };
+    let snapshot = scan(
+        &platform,
+        root.to_str().expect("utf8"),
+        ScanBudget::read_only_default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    let homebrew: Vec<_> = snapshot
+        .findings
+        .iter()
+        .filter(|finding| finding.kind == FindingKind::HomebrewCachePruneEntry)
+        .collect();
+    assert_eq!(homebrew.len(), 2, "{:?}", snapshot.findings);
+    assert!(homebrew.iter().any(|finding| {
+        finding.relative_path == "Library/Caches/Homebrew/wget--1.21.4"
+            && finding.state == LifecycleState::VerifiedDisposable
+            && finding.action.is_executable()
+            && finding
+                .reasons
+                .iter()
+                .any(|reason| reason.code == "eligible.homebrew.cache.prune")
+            && finding.reasons[0].detail.contains(HOMEBREW_CACHE_PRODUCER_VERSION)
+    }));
+    assert!(homebrew.iter().any(|finding| {
+        finding.relative_path == "Library/Caches/Homebrew/Cask/app--1.0.dmg"
+            && finding.action.is_executable()
+    }));
+    assert!(
+        snapshot
+            .findings
+            .iter()
+            .all(|finding| finding.relative_path != "Library/Caches/Homebrew/curl--8.0.0")
+    );
+    assert!(
+        snapshot
+            .findings
+            .iter()
+            .all(|finding| finding.relative_path != "Library/Caches/Homebrew")
+    );
+    assert!(snapshot.findings.iter().any(|finding| {
+        finding.kind == FindingKind::ApplicationCacheDirectory
+            && finding.relative_path == "Library/Caches/com.example.app"
+            && !finding.action.is_executable()
+    }));
+    let plan = CleanupPlan::make(
+        &snapshot.findings,
+        &PlanExclusions::default(),
+        PreviewStatus::evaluate(
+            Some((&snapshot, 1)),
+            0,
+            Revalidation {
+                root_state: snapshot.root_state,
+                processes: snapshot.processes,
+            },
+            snapshot.scanned_at_ms,
+        ),
+    );
+    assert_eq!(plan.executable_count, 2);
+    assert!(
+        plan.findings
+            .iter()
+            .filter(|finding| finding.kind == FindingKind::HomebrewCachePruneEntry)
+            .all(|finding| finding.action.is_executable()
+                && finding.state == LifecycleState::VerifiedDisposable)
+    );
 }

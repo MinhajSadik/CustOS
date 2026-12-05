@@ -6,8 +6,9 @@ use std::thread;
 
 use custos_core::{
     AgentReducer, Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, FileIdentity,
-    FindingKind, FindingReducer, GoBuildCacheReducer, HostFacts, PROGRESS_INTERVAL, PathScope,
-    ProcessObservation, RULE_VERSION, RootState, ScanBudget, ScanSnapshot, TotalsAccumulator,
+    FindingKind, FindingReducer, GoBuildCacheReducer, HomebrewCacheReducer, HostFacts,
+    PROGRESS_INTERVAL, PathScope, ProcessObservation, RULE_VERSION, RootState, ScanBudget,
+    ScanSnapshot, TotalsAccumulator,
     VolumeReading, apply_activity, sort_findings,
 };
 
@@ -70,6 +71,7 @@ struct Coordinator<'a> {
     totals: TotalsAccumulator,
     findings: FindingReducer,
     go_cache: GoBuildCacheReducer,
+    homebrew_cache: HomebrewCacheReducer,
     agents: AgentReducer,
     gaps: Vec<CoverageGap>,
     pending: VecDeque<DirectoryJob>,
@@ -89,6 +91,7 @@ impl Coordinator<'_> {
         self.totals.include(entry);
         self.findings.observe(entry);
         self.go_cache.observe(entry);
+        self.homebrew_cache.observe(entry);
         self.agents.observe(entry);
         self.visited += 1;
         if self.visited.is_multiple_of(PROGRESS_INTERVAL) {
@@ -215,6 +218,7 @@ pub fn scan<P: ScanPlatform>(
         totals: TotalsAccumulator::new(),
         findings: FindingReducer::new(&resolved_path),
         go_cache: GoBuildCacheReducer::new(),
+        homebrew_cache: HomebrewCacheReducer::new(),
         agents: AgentReducer::new(&entry.name),
         gaps: Vec::new(),
         pending: VecDeque::new(),
@@ -308,6 +312,7 @@ pub fn scan<P: ScanPlatform>(
     let processes = platform.processes();
     let scanned_at_ms = platform.now_ms();
     let go_cache = coordinator.go_cache.finish(scanned_at_ms, &processes);
+    let homebrew_cache = coordinator.homebrew_cache.finish(scanned_at_ms);
     let mut findings = coordinator.findings.into_findings();
     let protected: Vec<String> = findings
         .iter()
@@ -317,8 +322,15 @@ pub fn scan<P: ScanPlatform>(
     findings.retain(|finding| {
         !(finding.kind == FindingKind::PackageOrBuildDirectory
             && go_cache.roots_with_eligible.contains(&finding.relative_path))
+            && !(finding.kind == FindingKind::ApplicationCacheDirectory
+                && homebrew_cache.roots_with_eligible.contains(&finding.relative_path))
     });
     findings.extend(go_cache.findings.into_iter().filter(|finding| {
+        !protected
+            .iter()
+            .any(|prefix| PathScope::covers(&finding.relative_path, prefix))
+    }));
+    findings.extend(homebrew_cache.findings.into_iter().filter(|finding| {
         !protected
             .iter()
             .any(|prefix| PathScope::covers(&finding.relative_path, prefix))
