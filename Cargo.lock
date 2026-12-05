@@ -240,8 +240,8 @@ dependencies = [
  "clap",
  "custos-core",
  "custos-platform",
- "custos-scan",
  "custos-session",
+ "custos-store",
  "serde_json",
  "tempfile",
 ]
