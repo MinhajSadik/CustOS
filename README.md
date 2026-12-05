@@ -2,6 +2,8 @@
 
 Custos is a local-first desktop application for seeing what is using disk space and which supported AI-agent files are present. It does not require an account. The current build inventories folders you choose. It does not move or delete files.
 
+The approved longer-term direction, recorded on 5 December 2026 in [docs/requirements.md](docs/requirements.md) section 39, adds qualified cleanup, AI-agent and developer cleanup, application inventory, a storage analyzer, background and permission reporting, and recoverable automation. Those capabilities are not in this build. The Mac window still uses the system appearance. No separate visual design is approved.
+
 Custos is built as a shared Rust core with a native user interface on each operating system. The macOS app is SwiftUI and AppKit and calls the core through a small C interface. Windows (WinUI 3) and Linux (GTK 4) shells are planned on the same core.
 
 Product requirements, architecture decisions, evidence, and the roadmap are in [docs/requirements.md](docs/requirements.md). That is the only requirements document.

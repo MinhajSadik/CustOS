@@ -1,6 +1,6 @@
 # Custos master requirements
 
-**Status date:** 2 December 2026  
+**Status date:** 5 December 2026  
 **Document role:** Single source of truth for product requirements, architecture, architecture decision records, evidence, and roadmap.  
 **Supersedes:** The Stage 0 discovery files previously under `docs/stage-0/`. Their valid requirements, measurements, and decisions are retained here. Reproduction sources for the 30 November 2026 probes are in `benchmarks/stage0/` (moved from `Tests/fixtures/stage0/` on 2 December 2026).
 
@@ -23,6 +23,8 @@ Normative text uses requirement identifiers and the words **must**, **must not**
 
 Identifiers `F01`–`F12`, `N01`–`N10`, and `P1`–`P10` remain canonical. Newer identifiers use `REQ-<AREA>-NNNN` and do not restate those IDs. Do not renumber an existing requirement. Record changes in section 38.
 
+Proposal identifiers from the 5 December 2026 expansion (`C01`, `A01`, `D01`, `AI01`, `B01`, `BG01`, `S01`, `ST01`, `H01`, `E01`, and proposal `UI01`–`UI08`) are traceability references. They are not canonical requirement IDs. Proposal `UI01` is not finding `UI-01`. Section 39 maps each proposal identifier to one canonical requirement. An ADD or EXTEND records scope. It does not authorize implementation, mutation, a privileged helper, or a change to real user data.
+
 Architecture decisions use `DEC-<AREA>-NNN` identifiers and are the project's architecture decision records (ADRs). Each record states the decision, the date, the evidence, and the alternatives rejected. They live in section 4 so that this file stays the single source of truth.
 
 Owner approval is required before public distribution, payment, trademark use, Developer ID signing, privileged helpers, live-agent hook installation, or mutation of real user data. Ordinary reversible development of the read-only Mac slice does not require a fresh approval.
@@ -36,6 +38,8 @@ Custos is a commercial, local-first desktop product for macOS, Windows, and Linu
 3. **Protect** — understand and, later, constrain supported agent access. This is not part of the first cleanup release.
 
 The first job worth shipping is a truthful inventory: what was seen, what was not seen, why an item is protected or only under review, and a recoverable action only after that action is proven. General cleanup must remain usable by someone who does not run an AI agent.
+
+On 5 December 2026 the owner approved a longer product direction: an intelligent disk cleaner, an AI application and agent manager, a developer cleanup manager, an application manager and uninstaller, a storage analyzer, a background activity manager, a permission and access manager, a system health monitor, and a safe recovery and automation engine. That approval is DEC-01 through DEC-10 in section 4 and the requirements in section 39. The build in this tree remains the read-only Mac inventory. The expansion does not change the Rust core, the native UI stack, or the rule that mutation stays off until P4, P5, and P6 pass for a named class.
 
 Success for the cleanup product is a correct keep-or-review decision under uncertainty, including an honest refusal, and exact recovery when a qualified move is interrupted. Speed and the amount of reported free space are secondary.
 
@@ -77,6 +81,17 @@ These decisions stand unless marked Superseded. A change needs evidence and a hi
 | DEC-SAFE-001 | Active | Mutation, quarantine, purge, and unattended cleanup stay disabled until P4, P5, and P6 pass for a named external class. P7 is additionally required before unattended runs. |
 | DEC-OS-001 | Active | Provisional deployment floor: macOS 26 on Apple silicon and Intel. The only executed host is macOS 27.2.1, Darwin arm64, Apple silicon (Mac16,5, 48 GiB). The Intel slice was launched under Rosetta on that host. macOS 26 and a native Intel Mac are not yet tested. |
 | DEC-COM-001 | Active | No license check, payment, or account in the engineering builds. Restoration, once it exists, must work without payment. A perpetual license for automation remains a hypothesis, not an implementation. |
+| DEC-01 | Active | **5 December 2026, owner decision.** General disk cleanup is in the product direction. See section 39. Approval integrates requirements. It does not enable deletion. |
+| DEC-02 | Active | **5 December 2026, owner decision.** Application inventory, ownership evidence, and supported uninstallation are in the product direction. Ownership is not permission to delete. |
+| DEC-03 | Active | **5 December 2026, owner decision.** Developer-tool, package-manager, project-artifact, and container cleanup are in the product direction. Producer commands are preferred. A directory name is not proof of disposability. |
+| DEC-04 | Active | **5 December 2026, owner decision.** AI application and agent management stays a differentiator. General cleanup must still be usable by someone who does not use an AI tool. Each integration is unverified until its own layout check. |
+| DEC-05 | Active | **5 December 2026, owner decision.** Browser and communication-application cleanup is in the product direction. Profiles, credentials, history, recordings, and attachments stay protected. |
+| DEC-06 | Active | **5 December 2026, owner decision.** Background activity and startup inventory is in the product direction. Termination, disabling, and service removal stay later. No daemon or privileged helper is added by this decision. |
+| DEC-07 | Active | **5 December 2026, owner decision.** Permission and application-reference inventory is in the product direction, inside the mechanisms the OS actually supports. Direct edits to protected security databases are rejected. |
+| DEC-08 | Active | **5 December 2026, owner decision.** Storage analysis and system-health reporting are in the product direction. Health reporting is not a one-click optimizer. |
+| DEC-09 | Active | **5 December 2026, owner decision.** The Application Resource Graph is a domain model in the existing Rust core and SQLite store. It is not a graph database and not a visual design. |
+| DEC-10 | Active | **5 December 2026, owner decision.** The expansion follows the phased roadmap in section 39. Individual ADD, EXTEND, LATER, and REJECT decisions stay in force. Safety exclusions in that section are requirements. |
+| DEC-UX-001 | Active | **5 December 2026, owner decision.** No visual design system is approved. The Mac UI keeps the system appearance already shipping: SwiftUI and AppKit, system fonts, system colors, the stock Menu Bar symbol `internaldrive`, and the current layout. Functional requirements may name screens and behavior. They do not select colors, type, logos, tokens, or menu-bar artwork. |
 
 **DEC-ARCH-001 evidence, historical.** Swift 6.4.2 and the macOS 27.2 SDK were installed. Rust was not installed, and installing a toolchain was not approved at that time. Go 1.27.3 was installed. The 30 November probes showed a Swift/C scalar call and that Swift and Go both counted 5,120 empty files. Go's median was lower on that one warm tree. That did not justify a second language inside the Mac app. P1 said to prefer a shared core only if two clients consume it. There was no second client. The native UI decision already required SwiftUI/AppKit. A Go or Rust core would have added a boundary that had not earned its cost.
 
@@ -127,7 +142,7 @@ Proposed learning sequence, unstarted: 12 interviews; a counterbalanced comparis
 
 ## 6. Product scope and exclusions
 
-In scope over the life of the product: the Clean, Manage, and Protect capabilities in sections 15–17, on macOS first and later Windows and Linux, with local-only core behavior.
+In scope over the life of the product: the Clean, Manage, and Protect capabilities in sections 15–17, the 5 December 2026 expansion in section 39, on macOS first and later Windows and Linux, with local-only core behavior. The current tree implements only the read-only Mac slice described in section 35.
 
 Out of scope unless a later requirement says otherwise:
 
@@ -137,6 +152,8 @@ Out of scope unless a later requirement says otherwise:
 - LLM authority over deletion, grants, or policy.
 - Unattended permanent deletion in the first cleanup release.
 - A daemon, root helper, or localhost server for the read-only Mac slice.
+- Removing resources from signed application bundles, bulk Keychain deletion, bulk removal of quarantine attributes, OCSP cache deletion as cleanup, automatic visual-effect changes, RAM purge, CoreDuet deletion, and swap or sleep-image deletion (section 39).
+- Writing to the TCC database, Gatekeeper bypass, SIP changes, or any other security-control bypass.
 - Web technology in the desktop frontend or core runtime: React, TypeScript, JavaScript, HTML, CSS, Node.js, Electron, Tauri, Chromium, WebView, or any web-based desktop UI framework. Also unnecessary cloud infrastructure, unnecessary microservices, and external AI or LLM dependencies for core cleanup operations.
 
 Cleaning only files that Custos created does not qualify the cleanup feature. A read-only build must not be described as a finished cleanup product.
@@ -147,7 +164,10 @@ Cleaning only files that Custos created does not qualify the cleanup feature. A 
 |---|---|---|
 | Clean | Classify resources and, when qualified, clean eligible ones. | Read-only classification and preview. No mutation. |
 | Manage | Discover agents, sessions, workspaces, and resource relationships. | Passive, version-unknown inventory of Claude Code and Codex layouts inside a granted folder. |
-| Protect | Inventory and later govern supported access. | Not implemented. Requirements remain. |
+| Protect | Inventory and later govern supported access. | Not implemented. Requirements remain. Section 39 adds permission inventory and rejects direct security-database edits. |
+| Applications | Inventory installed applications and, when qualified, uninstall through a supported mechanism. | Not implemented. DEC-02. Ownership is not disposability. |
+| Storage | Explain where bytes are, without calling them reclaimable until a class is qualified. | Labels in F09 are implemented. Ranking, treemap behavior, duplicates, and growth history are not. No visual design is selected. |
+| Health | Report CPU, memory, disk, battery, and thermal conditions. | Host memory and volume capacity are shown. Monitoring and alerts are not implemented. |
 
 General cleanup categories are shown only when a rule can explain them. `node_modules`, `__pycache__`, `.build`, `DerivedData`, `.next`, and `go-build` are review-only. They are not disposable. Ambiguous names such as `dist`, `build`, `target`, and `vendor` are not classified as caches.
 
@@ -328,6 +348,8 @@ Three deterministic tests replace a listed directory, swap an intermediate compo
 
 Provenance in this slice is layout evidence only: a path matched a documented Claude Code or Codex shape, or it did not. Version is unknown. Activity is one of: a matching executable name was visible, no such name was visible, or process names could not be read. “No such name” is not evidence that the files are unused.
 
+REQ-OWN-0001, approved 5 December 2026 and not implemented, adds ownership grades for later modules: confirmed, probable, shared, unknown, and system-managed. Confirmed ownership may use a bundle identifier, publisher, code signature, team identifier, installer receipt, package-manager record, a prior observation, or supported native metadata. A folder name, a substring, a fuzzy application name, or the absence of an installed application is not confirmed ownership. None of the grades authorizes deletion. The relationships live in the Rust core and, when stored, in SQLite. They do not require a graph database. The grade model is specified in section 39. No code assigns those grades today.
+
 ## 15. Clean module requirements
 
 | ID | Title | Behavior | Release | Status |
@@ -379,7 +401,7 @@ Possible later boundaries, none qualified: a managed child with OS restrictions,
 
 ## 18. AI agent integration requirements
 
-Initial adapters are Claude Code and Codex only. Cursor, Gemini CLI, GitHub Copilot CLI, and OpenCode stay documented and unimplemented.
+Initial adapters are Claude Code and Codex only. Those two are implemented as passive, metadata-only layout inventory (REQ-MANAGE-0001, REQ-MANAGE-0002). On 5 December 2026 the owner added further integration targets to the roadmap. Each one stays unimplemented until its own layout, version, and capability check: Claude Desktop, ChatGPT Desktop, Cursor, GitHub Copilot, Gemini CLI, Windsurf, OpenCode, Cline and Roo Code, Ollama, LM Studio, Hugging Face, MCP servers, and Docker Model Runner. Cursor, Gemini CLI, GitHub Copilot CLI, and OpenCode remain unimplemented. Agent Completion Reconciliation (REQ-AI-0016) is a rule: session completion, an old timestamp, a missing process, or a disconnected client does not authorize deletion.
 
 | Tool | What discovery may use | What stays protected |
 |---|---|---|
@@ -396,11 +418,11 @@ Unsupported agents and unknown versions produce inventory gaps, not cleanup acti
 
 | ID | Requirement | Status |
 |---|---|---|
-| REQ-CLEAN-0100 | Application caches are review-only until a publisher contract names the disposable subset and the recovery behavior. | Planned |
-| REQ-CLEAN-0101 | Uninstall leftovers require a supported owner and an install record. A leftover directory after uninstall is weak evidence. | Planned |
+| REQ-CLEAN-0100 | Application caches are review-only until a publisher contract names the disposable subset and the recovery behavior. **Extended 5 December 2026 (C01).** Discovery, classification, retention, and qualified cleanup are in scope for phase 4. Qualification still requires that contract, P4–P6, and REQ-CLEAN-0005. The current review-only directory names are not this cleanup. | Planned |
+| REQ-CLEAN-0101 | Uninstall leftovers require a supported owner and an install record. A leftover directory after uninstall is weak evidence. **Extended 5 December 2026 (A07, A08).** Supported uninstallation prefers an official uninstaller, then a package manager, then qualified native removal, then reconciliation. The product must not claim that every trace is gone. | Planned |
 | REQ-CLEAN-0102 | Operating-system cleanup is in scope only where the OS documents the files as disposable and recovery is defined. | Deferred |
-| REQ-CLEAN-0103 | Duplicate and large-file discovery may rank review items. It must not authorize deletion. | Deferred |
-| REQ-CLEAN-0104 | Local model weights are regenerable only when the rebuild cost is shown and a per-item recovery path exists. A whole-cache purge is out of the first release. | Deferred |
+| REQ-CLEAN-0103 | Duplicate and large-file discovery may rank review items. It must not authorize deletion. **Extended 5 December 2026 (ST04, ST05).** Duplicate ranking, when built, uses metadata grouping, hard-link awareness, then an explicitly authorized BLAKE3 content hash. That hash is a separate operation from the metadata-only scan (REQ-SEC-0001, REQ-SCAN-0002). | Deferred |
+| REQ-CLEAN-0104 | Local model weights are regenerable only when the rebuild cost is shown and a per-item recovery path exists. A whole-cache purge is out of the first release. **Extended 5 December 2026 (AI17–AI20, E17).** Model manifests, shared blobs, active use, and download or rebuild cost stay distinct. Prefer the producer's own model-management mechanism. | Deferred |
 
 ## 20. Native macOS, Windows, and Linux requirements
 
@@ -428,6 +450,8 @@ REQ-UI-0003. Storage labels use the words logical, unique allocated, potentially
 REQ-UI-0004. A selected finding shows reason codes and an action explanation.
 
 REQ-UI-0005. Future agent detail, when Protect exists, connects Overview → Access → Activity → Resources → Cleanup. It is not a screen now.
+
+DEC-UX-001. No visual design is approved. Storage ranking, a treemap capability, application management, and Menu Bar behavior in section 39 name functions only. They do not select colors, type, logos, layout, or a menu-bar mark. The Menu Bar label remains the stock symbol `internaldrive`. Finding UI-01 is the fixed Cleanup window-sizing defect. Proposal identifiers UI01–UI08 are Dock and shortcut requirements (REQ-REF-0001 and following) and are a different namespace.
 
 REQ-UI-0006. Menu Bar lifecycle. Closing the main window leaves Custos running and reachable from its Menu Bar extra. The Menu Bar shows one status line from the shared model and offers Open Custos, Scan Selected Folder or Cancel Scan, and Quit Custos. Reopening the window from the Menu Bar, the Window menu, or the Dock shows the same model, so the selected section, grants, and scan results are preserved. Quitting while a scan runs, or while a just-cancelled scan is still finishing, cancels it through the Rust session, waits on the serial scan queue until every queued scan and its scoped worker threads have ended (at most 3 seconds), and then lets the process exit. A quit with no scan work outstanding exits at once. New scans cannot start once quitting has begun. The model records whether the scan work finished first (`workersFinished`) or the 3 seconds ran out first (`timedOut`). A time-out is never treated as proof that the workers ended; the process exits either way, and a scan that finishes after the time-out does not change the recorded outcome. Since 2 December the app delegate also writes the lifecycle to the unified log (subsystem `local.custos.macos`, category `lifecycle`, no paths): `quit requested scanning=… outstandingScanJobs=… reply=terminateLater|terminateNow`, then `quit outcome=workersFinished|timedOutWithWorkersStillRunning outstandingScanJobs=…`, then `will terminate outstandingScanJobs=…`. Read it with `log show --predicate 'subsystem == "local.custos.macos"' --start "<time>"`. **Implemented. Tested by `testQuittingDuringAScanCancelsItAndWaitsForTheWorkers`, `testQuittingRightAfterCancelStillWaitsForTheCancelledScan`, `testQuittingRightAfterRevokeStillWaitsForTheScan`, `testQuitTimeoutIsReportedAsUnconfirmedNotAsFinished` (the scan queue is held busy past a 0.3-second grace period, the reply is `timedOut`, one scan job is still outstanding, and the later completion leaves `timedOut` in place), `testQuittingWhileIdleTerminatesImmediately`, and `testStatusLineFollowsTheSharedScanLifecycle`. These tests call the same `prepareForTermination` that `applicationShouldTerminate` calls. Quitting through the real AppKit delegate while a scan was running was verified end to end on 2 December: a generated tree of 2,000 chains of 50 nested folders (100,000 entries, about 1.9 s to scan) was granted to an isolated packaged instance, Scan was pressed, and Custos › Quit Custos was chosen while it ran. The log showed `quit requested scanning=true outstandingScanJobs=1 reply=terminateLater`, then 4 ms later `quit outcome=workersFinished outstandingScanJobs=0` and `will terminate outstandingScanJobs=0`; the settings recorded `scanCancelled`, no Custos process remained, and the run exited with status 0 under the attempt-detection profile. Verified end to end on isolated packaged instances driven through their menus: closing the window kept the process alive; Window › Custos and a Dock-equivalent reopen event each reopened it with the same pane and results; Custos › Quit Custos ended the process with exit status 0; the real settings folder was unchanged. Clicking the Menu Bar item itself was not verified, because the tooling cannot see or click the system menu bar; `scripts/owner-check.sh` steps 6, 7, and 9 are the owner's pass (section 34, RA-11).** The Menu Bar label is the stock SF Symbol `internaldrive` until a visual design is approved.
 
@@ -457,6 +481,8 @@ A same-volume quarantine move must not be displayed as freed space.
 Default processing is local. The app must not upload file contents, conversations, credentials, command arguments, or private paths. Optional telemetry is off and is not implemented.
 
 Do not bypass TCC, Full Disk Access, or the App Sandbox. This build is not sandboxed. It still scans only folders the user grants, plus the host facts above. Sandbox versus unsandboxed direct distribution is undecided until P9.
+
+The 5 December expansion adds these prohibitions, including where `mac-cleanup.sh` does otherwise. Do not write the TCC database. Do not treat `tccutil` as a bulk revoker of another application's permissions. Do not delete Keychain items in bulk, remove `com.apple.quarantine` in bulk, delete the OCSP cache as cleanup, or remove files from a signed application bundle. Do not change SIP, Gatekeeper, or transparency, motion, or Dock animation preferences as a cleanup action. Apple documents `tccutil reset` as a development reset of the calling context's privacy prompts, not as a third-party product API for editing other applications' grants (`https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos`, read 5 December 2026). Technical Note TN2206 says a signed bundle should be treated as read-only once signed (`https://developer.apple.com/library/archive/technotes/tn2206/_index.html`, read 5 December 2026). The same note says removing files from `.lproj` directories does not by itself invalidate the signature. That narrow statement does not change the rejection of proposal C16. Custos does not remove localizations or other bundle resources.
 
 LLM output must not approve an action, change a grant, or override a denial. No model is called.
 
@@ -710,9 +736,11 @@ The Mac cleanup MVP is not this build. This build continues milestone 1 on the n
 | 2. Classification and planning | Ownership relationships, protected/active/retained/disposable/unknown states, versioned rules, exclusions, and at least one external class with a documented disposal contract. | In progress for rules and exclusions. Disposable state is forcibly disabled. No external class is qualified. |
 | 3. Recoverable cleanup beta | P5 and P6, one-time authorization, quarantine, non-overwriting restore, interruption recovery, and an independent safety review. | Blocked. |
 | 4. Smart automation | Standing authorization, retention, bounded scheduling, pause, and revocation. Automatic cleanup only for classes that passed milestone 3. | Blocked. |
-| 5. Commercial Mac MVP | Native UX complete, N01–N10, signed and notarized artifact, license and privacy materials, install/uninstall/update, recovery across license states, owner approval of the exact bytes. | Blocked. |
+| 5. Commercial Mac MVP | The qualified subset in section 39 under "First commercial macOS MVP", plus native UX for that subset, N01–N10, a signed and notarized artifact, license and privacy materials, install/uninstall/update, recovery across license states, and owner approval of the exact bytes. Advanced automation, comprehensive service management, advanced permission governance, and Windows or Linux applications are not required for this milestone. | Blocked. Nothing in that subset is implemented beyond the read-only inventory and Menu Bar behavior already in milestone 1. |
 
-A public announcement, a price, or a download site must not describe mutation, automation, or multi-OS support as available.
+A public announcement, a price, or a download site must not describe mutation, automation, multi-OS support, uninstallation, duplicate cleanup, or permission management as available.
+
+The 5 December commercial direction is recorded in section 39. It does not move this build out of milestone 1.
 
 ## 31. Post-MVP and future release requirements
 
@@ -844,6 +872,8 @@ After milestone 1: P4 against a synthetic external class, then P5 and P6 on gene
 
 Effort guesses from 30 November (2–4 weeks for a read-only alpha, 3–6 for a recoverable beta) are planning allowances, not schedule commitments.
 
+The 5 December expansion uses phases 0–9 in section 39. Those phases do not replace RA-1–RA-11 or P1–P10. Phase 1 is still this read-only alpha. Phase 2 is still P4, then P5 and P6. The Go build-cache trim candidate is unchanged and is not implemented. Read-only inventory from later phases may be designed beside phase 2. No new destructive class starts before P4, P5, and P6 pass for that class.
+
 ### P4 candidate and the P4–P6 plan
 
 Researched on 2 December 2026. Nothing below is implemented, and no cleanup, move, quarantine, or purge is enabled. DEC-SAFE-001 and REQ-CLEAN-0004 still apply.
@@ -899,7 +929,7 @@ Host for the 2 December work: Mac16,5, 48 GiB, macOS 27.2.1 (26B131), Darwin arm
 | Claude Code and Codex layout inventory | Yes | Synthetic fixtures | No |
 | Read-only CLI | Yes | Yes | No |
 | Executable cleanup, quarantine, restore, schedule | No | No | No |
-| Windows, Linux, Protect, account, payments | No | Portable crates compile for Windows and Linux | No |
+| Windows, Linux, Protect, account, payments, and the 5 December expansion | No | Portable crates compile for Windows and Linux. Expansion requirements are specified in section 39 and are not implemented. | No |
 
 One independent, read-only review (the `reviewer` agent) was run against the 2 December change set. After one resumption to cover files it had not been given, its verdict was APPROVE with no blocking findings and five advisories. A1 (open the settings database read-write only after identifying it), A2 (a stale scan result could overwrite the app's view), and A3 (two documentation statements) were fixed afterwards and covered by tests. A4 (queued listings after the entry limit) and A5 (stricter root open) were fixed after the owner approved them (sections 26 and 14). All five fixes were then covered by the focused review below. A second, focused independent review of the final change set (the A1–A5 fixes, the C ABI scan entry points, the settings protection, containment, cancellation, concurrency, and the Menu Bar lifecycle) also returned APPROVE with no blocking findings. Its advisory 1 (a quit right after Cancel or Revoke did not wait for the cancelled scan) and advisory 3 (no test of the recovery path for Custos's own database with a hot journal) were fixed and tested; advisories 2 and 4 were fixed and advisory 5 was tested afterwards (section 36).
 
@@ -934,6 +964,7 @@ A fourth independent review covered the RA-8 and alpha follow-up commits `554f2e
 - Unattended purge remains unspecified. Recommendation: do not offer it in the first automation release.
 - Sandbox versus unsandboxed direct distribution is open.
 - P5/P6 have not been run. Mutation stays off.
+- The 5 December expansion (section 39) is requirements only. No new detector, cleanup class, uninstaller, permission probe, or storage view was added to the code. DEC-UX-001 leaves the current visual appearance in place.
 - UI-01, fixed on 2 December (`41801ed`). Root cause: the split view measured the detail column at almost zero width, so text with a fixed vertical size wrapped one word per line and pushed the window's minimum height to about 2,400–2,600 points. A minimum detail width of 520 points fixed it. The fixed table height, ideal height, and `.contentMinSize` tried earlier did not address that cause. `testNoPaneRequiresAWindowTallerThanASmallScreen` lays out the real `RootView` with 400 findings for every pane. No colors, fonts, or layout other than that minimum width changed.
 - Clicking the Menu Bar item still needs a person (roadmap RA-11, `scripts/owner-check.sh`). Quitting through the real AppKit path while a scan runs was verified on 2 December with the lifecycle log (REQ-UI-0006). The quit paths are also covered by app-model tests that call the same `prepareForTermination` as `applicationShouldTerminate`. A quit that reaches the 3-second limit is recorded and logged as a time-out with workers still running, never as a finished scan.
 - Focused review advisory 2, fixed (`dff506d`, then review finding R4): the store opens the settings folder and the database through descriptors without following symlinks, reads the header from the opened file, and compares identities again after SQLite opens the file (section 27). Residual risks: SQLite still opens the database by path, so a file swapped in and swapped back between the identity checks would not be detected (third review, A1); and a read-only probe of a foreign WAL-mode file that has no `application_id` could still create `-shm` files in the settings folder. Both need a process that can already write the 0700 settings folder.
@@ -1036,7 +1067,557 @@ Bright Data was not available in the 1 December session because the API token wa
 | 2 December 2026 | Owner check: the open panel hang under the home redirect diagnosed; the check keeps the home folder, refuses to start beside another Custos, and uses `nc` for the DNS control in both network checks. |
 | 2 December 2026 | The owner could not complete the owner check and left it; RA-3, the open panel pass of RA-7, and the Menu Bar click of RA-11 remain unverified. |
 | 2 December 2026 | P4 researched: Go build-cache entries that Go's own trimmer would delete recommended as the first external class, with the P4–P6 plan in section 34. P4 not passed; nothing enabled. |
+| 5 December 2026 | Owner approved product expansion DEC-01 through DEC-10 and preserved each ADD, EXTEND, LATER, and REJECT. Section 39 is the integrated scope. DEC-UX-001 records that no visual design is approved. No application code, settings, or user data changed. `mac-cleanup.sh` was read and was not executed. |
 | 2 December 2026 | Test results for the hardening code (after the third review's fixes), moved here from section 28 when the RA-8 results replaced them: `cargo nextest run --workspace` 98 passed (core 27, platform 15, scan 13, store 22, session 12, ffi 6, cli 3); AddressSanitizer 95 passed (the command omitted `-p custos-cli`); `swift test` 18 passed (7 bridge; 11 app: model and render, cancellation, quit during a scan, quit right after Cancel, quit right after Revoke, quit time-out recorded as unconfirmed, quit while idle, Menu Bar status line, no pane needs a window taller than a small screen, F01 revoke with two denied roots, default settings folder isolation); Swift under AddressSanitizer and ThreadSanitizer 18 passed in each; fuzzing for 60 s: `rules` 15,393,214 runs, `reducers` 702,501, `legacy_settings` 9,942,205, `grant_path` 8,230,384; 30 s after the A1–A5 fixes: 7,211,689; 124,421; 5,216,290; 3,528,588; 30 s on the final hardening code with the v2 rule names: 7,200,426; 104,906; 4,508,826; 3,209,949. No crash, no artifact, no sanitizer report. |
+
+## 39. Approved product expansion, 5 December 2026
+
+This section is the requirements baseline for DEC-01 through DEC-10. It does not describe the behavior of the current build. Section 35 still says what is implemented. No requirement below is implemented merely because it is approved.
+
+The source reviewed for feature discovery was `/Users/minhaj/CleanMyMac/mac-cleanup.sh` (4,501 lines, read on 5 December 2026, not executed). It is a historical workflow. It is not a specification, and its Bash actions are not ported.
+
+### 39.1 How to read an ADD, EXTEND, LATER, or REJECT
+
+| Decision | Meaning here |
+|---|---|
+| ADD | The capability enters the requirements and a phase. Work has not started. |
+| EXTEND | An existing canonical requirement grows. The previous text remains. The new part is not implemented unless the status says Partial and names the older slice. |
+| LATER | The capability stays required and stays deferred until its dependencies, a supported mechanism, and a separate qualification exist. |
+| REJECT | The capability or the unsafe method is out of the product. The reason stays in this section. |
+
+### 39.2 Shared contract
+
+These fields apply to every requirement in this section.
+
+| Field | Contract |
+|---|---|
+| Operating systems | macOS first. Windows and Linux wait for phase 9 and a real adapter. `custos-platform` still fails the build on a target with no adapter (REQ-OS-0004). |
+| Authorization | Recording the requirement does not authorize coding it, mutating files, adding a privileged helper, or touching real user data. |
+| Safety | Sections 8 and 22 still apply. Unknown stays non-actionable. Ownership, age, size, extension, location, session completion, a missing process, and a user grant do not each authorize deletion. |
+| Recovery | Where recovery is promised, the action is a same-volume identity-bound move into custody after P5 and P6. A producer-managed cleanup command is a different operation type. It is not described as recoverable unless recovery was actually shown. |
+| Quarantine | A same-volume move is not freed space (F09). |
+| Acceptance | The negative cases named in the requirement, on generated fixtures, with no change to protected bytes. Those tests do not exist yet. |
+| Verification | Not verified, except where a Partial row names tests that already cover the older slice. |
+| Privacy | Default scan remains metadata-only (REQ-SEC-0001). Reading file contents, hashing, or opening a database is a separate authorized operation. |
+| Appearance | DEC-UX-001. No screen below selects color, type, logo, or layout. |
+
+A destructive operation for a new class also needs, before it can be enabled: eligibility conditions, an identity check, an authorization boundary, failure modes, a recovery guarantee, and acceptance tests. That is the same gate as DEC-SAFE-001.
+
+### 39.3 Phases and the existing milestones
+
+Phases 0–9 are a dependency order. They do not replace RA-1–RA-11 or P1–P10, and they do not all have to finish before the first commercial Mac release.
+
+| Phase | Work | Existing gate | Parallel work that stays safe |
+|---|---|---|---|
+| 0 | Keep the Rust core, macOS shell, C ABI, SQLite settings, scan coordinator, Menu Bar lifecycle, and test isolation. | Done as architecture. Do not rebuild it. | None required. |
+| 1 | Finish the read-only alpha: the open owner check, VoiceOver, the folder picker, and the Menu Bar click (RA-3, RA-7, RA-11), plus the measurements still open on RA-1 and RA-10. | Milestone 1. | No expansion feature. |
+| 2 | P4, then P5 and P6. One external class, identity-bound move, journal, restore, interruption recovery. The researched candidate remains Go build-cache trim entries from section 34. It is not implemented. | Milestones 2 and 3. | Read-only detectors that do not read file contents and do not weaken REQ-SEC-0001. |
+| 3 | AI-agent, developer-tool, project-artifact, package-manager, container, and local-model capabilities. Cleanup only per qualified class. | After phase 2 for any removal. | Metadata inventory of a verified layout. |
+| 4 | General caches, temporary files, logs, installers, downloads, large files, duplicates, directory ranking, and storage growth. | After phase 2 for any removal. Useful without an AI tool. | Metadata ranking inside an already granted folder. |
+| 5 | Application inventory, ownership evidence, supported uninstall, leftovers, and shortcuts. | After phase 2 for any removal. | Read-only inventory from supported metadata. |
+| 6 | Process, startup, background-task, service, extension, and permission inventory. Control stays LATER. | Supported APIs only. | Reporting the current app's own observable permissions. |
+| 7 | P7 scheduling, retention, budgets, and user-authorized rules. | Milestone 4. F06, F07, REQ-AUTO-0002. | None until P7. |
+| 8 | Commercial Mac release of the qualified MVP subset below. P9 and P10. | Milestone 5. | Signing and the reference-machine runs. |
+| 9 | Windows, then one Linux desktop, on this core. | P8. REQ-OS-0100, REQ-OS-0200. | Compile checks of the portable crates, which already pass. |
+
+Practical overlap: after phase 1, a read-only inventory can be designed while phase 2 is in progress. Content hashing, uninstallation, emptying Trash, detaching disk images, and any producer cleanup command wait for their own qualification. They are not part of that overlap.
+
+### 39.4 First commercial macOS MVP
+
+Included, once each one is qualified. None of these is commercially ready now.
+
+- Intelligent disk scanning, which the read-only scanner begins.
+- Storage analyzer (REQ-STOR-0001 and the F09 labels).
+- Qualified application-cache cleanup (REQ-CLEAN-0100).
+- Qualified temporary-file cleanup (REQ-DISK-0002).
+- AI-agent discovery and storage analysis (REQ-MANAGE-0001, REQ-MANAGE-0002, REQ-AI-0002).
+- Qualified AI-agent cleanup (REQ-AI-0011), only for a class that passed P4–P6.
+- Supported developer cleanup (REQ-DEV-0001), only per qualified class.
+- Application inventory (REQ-APP-0001).
+- Leftover detection (REQ-CLEAN-0101).
+- Cleanup preview and exclusions (F03, already implemented for the read-only preview).
+- Quarantine and recovery (F04, F05, REQ-REC-0001).
+- Cleanup history and verified receipts (F08, E22).
+- Menu Bar behavior (REQ-UI-0006). The visual mark is not approved.
+- Basic background resource reporting (REQ-BG-0001, REQ-HEALTH-0001).
+- Supported permission inventory (REQ-PERM-0001).
+
+Conditional, and only if feasibility and safety qualification succeed:
+
+- Basic supported application uninstallation (REQ-CLEAN-0101, REQ-APP-0007).
+- Local AI model management (REQ-AI-0010).
+
+Later than this MVP:
+
+- Advanced automation (phase 7).
+- Comprehensive system-service management (REQ-BG-0007).
+- Advanced permission and AI access governance (REQ-PERM-0004, REQ-AI-0015, Protect).
+- Windows and Linux applications (phase 9).
+
+A public page must not describe an unimplemented or unverified item as available.
+
+### 39.5 Module boundaries
+
+No new crate is justified yet. The expansion uses the modules that already exist.
+
+| Module | New responsibility, when a requirement is built | Stays out |
+|---|---|---|
+| `custos-core` | Ownership grades, versioned rules, eligibility, the read-only plan. | Filesystem and process I/O. |
+| `custos-scan` | Metadata walks. A future authorized hash is a separate entry point and is off by default. | Reading contents during an ordinary scan. |
+| `custos-platform` | macOS metadata: bundles, signatures, receipts, processes, volumes, disk images, Trash listing. | Another operating system's adapter. Stub success. |
+| `custos-store` | Later journal and observation tables in the same SQLite file. A newer `user_version` still refuses an older binary. | A second database product. |
+| `custos-session` | One application service for every shell. | A daemon. |
+| `custos-ffi`, `custos-cli`, `apps/macos` | Expose a capability only after the core has it. | A visual redesign (DEC-UX-001). |
+
+REQ-OWN-0001. The Application Resource Graph relates application identities, bundles, executables, processes, install records, receipts, Application Support, caches, logs, preferences, containers, group containers, background helpers, startup items, scheduled tasks, supported permission references, shared dependencies, agent sessions, workspaces, local models, Dock items, shortcuts, historical observations, and cleanup or recovery records. An edge stores the evidence that created it. An observed association is not confirmed ownership. **Planned. Phase 5. Not implemented.**
+
+### 39.6 General disk cleanup (DEC-01)
+
+User-created files are not disposable because they are old, large, have a given extension, or sit in Downloads or on the Desktop. Trash, disk images, and temporary files also require an in-use check, an authorization, a recovery story, and a native mechanism.
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-DISK-0001 | C02 ADD | Discover user logs under a granted home Library Logs location and apply an explicit retention rule. Recent diagnostics stay. System logs are not this requirement. | 4 | Not implemented |
+| REQ-DISK-0002 | C04 ADD | Discover temporary files. Skip files in use and files newer than the qualified retention. Cleanup waits for P4–P6. | 4 | Not implemented |
+| REQ-DISK-0003 | C05 ADD | Discover user crash reports and diagnostic files. Keep a stated recent window. System diagnostic reports are not included. | 4 | Not implemented |
+| REQ-DISK-0004 | C06, C07, C10 ADD | Discover old DMG, PKG, and ZIP files, incomplete downloads, and old macOS installer files. Discovery is not eligibility. | 4 | Not implemented |
+| REQ-DISK-0005 | C08, C09 ADD | Discover old screenshots and old downloads. Age, size, and folder do not make them disposable. | 4 | Not implemented |
+| REQ-DISK-0006 | C11 ADD | Discover application update caches, including Sparkle caches, and clean only a publisher-qualified subset. | 4 | Not implemented |
+| REQ-DISK-0007 | C12 ADD | List Trash through the platform Trash facility. Emptying Trash is a purge and needs a separate consent from a recoverable move. Items in use stay. | 4 | Not implemented |
+| REQ-DISK-0008 | C13, C14 ADD | Discover broken symbolic links and empty directories inside a granted root. Do not follow links (REQ-OS-0002). Removal of an empty directory waits for qualification and must not delete a directory that is a package, a mount, or a protected marker. | 4 | Not implemented |
+| REQ-DISK-0009 | C15 ADD | List mounted disk images. Detach only with explicit authorization, and never with a force flag while the image is busy. | 4 | Not implemented |
+| REQ-DISK-0010 | C03 LATER | System log management. Deferred until an OS disposal contract and the needed privilege exist (REQ-CLEAN-0102). | Later | Not implemented |
+| REQ-DISK-0011 | C17 LATER | System software update file management. Same gate as REQ-DISK-0010. | Later | Not implemented |
+| REQ-DISK-0012 | C18 LATER | Rosetta translation cache management. Deferred. No evidence yet that a supported reset exists which Custos can reverse. | Later | Not implemented |
+| REQ-DISK-0013 | C16 REJECT | Do not remove language packs or any other resource from a signed application bundle. TN2206 tells developers to treat a signed bundle as read-only. Its note that deleting files inside `.lproj` may leave the signature valid does not make that a cleanup operation. | — | Rejected |
+
+### 39.7 Applications (DEC-02, DEC-09)
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-APP-0001 | A01, A03, A04 ADD | Inventory installed applications from supported bundle and Launch Services metadata. Record bundle identifier, publisher, and signature team identifier when the platform reports them. Missing metadata stays unknown. | 5 | Not implemented |
+| REQ-APP-0002 | A02 ADD | Report application size from bundle and related confirmed resources. Shared and unknown resources are not added into one application's private size. | 5 | Not implemented |
+| REQ-APP-0003 | A05 ADD, E21 EXTEND | Show last-used or usage only when a supported metadata source provides it. Otherwise say unknown. Absence of a date is not "unused". | 5 | Not implemented |
+| REQ-APP-0004 | A06 ADD | An unused-application recommendation is a review finding. It does not authorize uninstall. | 5 | Not implemented |
+| REQ-APP-0005 | A09–A16, E05 ADD | Inventory Application Support, Containers, Group Containers, preferences, ByHost preferences, Saved Application State, autosave, HTTP storage, WebKit data, cookies, application logs, crash reports, hidden application directories, and XDG data and config directories. Classify each as confirmed, probable, shared, unknown, or system-managed. | 5 | Not implemented |
+| REQ-APP-0006 | A18, S12 ADD | Inventory installer receipts and package-manager records. A receipt is evidence of installation, not proof that every related folder is disposable. | 5 | Not implemented |
+| REQ-APP-0007 | A19 ADD | Prefer an official publisher uninstaller when one is identified. Record its result. Do not claim the publisher's uninstaller is recoverable. | 5 | Not implemented |
+| REQ-APP-0008 | A21 ADD, E06 EXTEND | Reinstallation readiness says whether a supported source, receipt, or package-manager record is known. It does not download anything. | 5 | Not implemented |
+| REQ-APP-0009 | A17 LATER | Plugins, frameworks, and extensions. Deferred until ownership evidence is reliable. | Later | Not implemented |
+| REQ-APP-0010 | A20 LATER | Application reset. Deferred. Resetting preferences and containers is user-data deletion and needs its own recovery contract. | Later | Not implemented |
+| REQ-APP-0011 | S13 LATER | Supported package-receipt removal. Deferred. Inventory is REQ-APP-0006. Removing a receipt is not part of ordinary leftover cleanup. | Later | Not implemented |
+
+REQ-CLEAN-0101 carries A07 and A08. Uninstall order is: official uninstaller, then supported package-manager uninstall, then qualified native removal, then reconciliation. A missing application is weak evidence that a folder is an orphan.
+
+### 39.8 Developer cleanup (DEC-03)
+
+REQ-DEV-0001. Phase 3. Not implemented. Inventory and classify the following ecosystems. A cache path is a discovery signal. Cleanup uses the producer's own command when one exists, and only after that class is qualified. Generic recursive deletion is not the implementation.
+
+| Proposal | Ecosystem | What may be classified |
+|---|---|---|
+| D01 | Node.js | npm, Yarn, pnpm, and Bun caches |
+| D02 | Python | pip, uv, Poetry, Hatch, and Conda |
+| D03 | Go | Build caches and module caches |
+| D04 | Rust | Cargo registry and build artifacts |
+| D05 | Swift | SwiftPM, CocoaPods, and Carthage |
+| D06 | Java and Kotlin | Maven and Gradle caches |
+| D07 | Scala | Ivy2, SBT, and Coursier |
+| D08 | Dart and Flutter | Pub caches and generated artifacts |
+| D09 | Deno | Dependency and module caches |
+| D10 | Ruby | Package caches and old gems |
+| D11 | PHP | Composer caches |
+| D12 | Homebrew | Download caches, old versions, and unused dependencies |
+| D13 | Nix | Store inventory and supported garbage collection |
+| D14 | Xcode | DerivedData, build products, and Device Support |
+| D15 | Android SDK | System images, build tools, and emulator resources |
+| D16 | iOS Simulator | Devices, runtimes, caches, and logs |
+| D17 | VS Code | Extension inventory and obsolete extension versions |
+| D18 | JetBrains | IDE caches and obsolete versions |
+| D19 | Docker | Images, containers, volumes, and build caches |
+| D20 | Project artifacts | The directory names listed in REQ-DEV-0002 |
+
+D03 does not widen the section 34 P4 candidate. That candidate is still only the Go build-cache files Go 1.27.3 would trim. The Go module cache stays out of that candidate because recovery needs the network. D04 stays under REQ-CLEAN-0005: Cargo already cleans its own cache. D12, D13, and D19 are producer-owned operations. Docker volumes, Xcode Archives, and dSYM files are protected, not cleanup classes. A Nix garbage collection or a `docker system prune` is not a Custos restore.
+
+REQ-DEV-0002. Phase 3. Partial. Discovery signals include `node_modules`, `.next`, `.turbo`, `.parcel-cache`, `.angular`, `.nuxt`, `.output`, `.svelte-kit`, `__pycache__`, `.pytest_cache`, `target`, `.venv`, `venv`, `.build`, and `DerivedData`. The current rules already treat `node_modules`, `__pycache__`, `.build`, `DerivedData`, `.next`, and `go-build` as review-only (REQ-CLEAN-0001). The other names are not classified. None of these names proves disposability. Also weigh manifests, lockfiles, producer version, workspace state, current activity, whether the project can be rebuilt, shared ownership, and recovery. Source, Git worktrees, and uncommitted work stay protected (F10).
+
+### 39.9 AI applications and agents (DEC-04)
+
+High-priority work is phase 3 and stays non-destructive until that class passes phase 2. Medium-priority work follows the high-priority inventory in the same phase. Later items stay deferred.
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-AI-0001 | AI01 ADD | Inventory supported AI applications. A target with no verified layout produces a gap, not a cleanup action. | 3 | Not implemented |
+| REQ-AI-0002 | AI03, ST08 EXTEND | Break down storage for an agent layout that was actually recognized. Claude Code and Codex reports today carry layout counts, not this breakdown. | 3 | Partial |
+| REQ-AI-0003 | AI04 ADD | Discover temporary agent artifacts by a verified layout. A directory named like a cache is not disposable. | 3 | Not implemented |
+| REQ-AI-0004 | AI06 ADD | Abandoned-workspace detection requires positive lifecycle evidence. A missing process is not that evidence. | 3 | Not implemented |
+| REQ-AI-0005 | AI07 ADD | Agent-generated build artifacts stay project artifacts (REQ-DEV-0002) unless a verified rule says the agent produced them and they can be rebuilt. | 3 | Not implemented |
+| REQ-AI-0006 | AI11 ADD | Checkpoints and file history stay protected by default. Claude state directories are already protected as a class. Per-checkpoint management is not implemented. | 3 | Partial |
+| REQ-AI-0007 | AI12 ADD | Agent caches and debug logs are review items until a producer retention rule qualifies a subset. | 3 | Not implemented |
+| REQ-AI-0008 | AI15, AI14 ADD | Inventory agent and MCP background tasks. Do not terminate them based on name or CPU. | 3 | Not implemented |
+| REQ-AI-0009 | AI16 ADD | Report resource use of a process only after it is attributed to an agent with evidence. Name collision stays an active hold, as REQ-MANAGE-0003 already does for `claude` and `codex`. | 3 | Not implemented |
+| REQ-AI-0010 | AI17, AI18, AI19 ADD; E17 EXTEND | Inventory local models. Separate manifests, shared blobs, active models, dependencies, and allocation. An unused-model line is a recommendation. Prefer the producer's model tool over deleting a model directory. Conditional for the commercial MVP. | 3 | Not implemented |
+| REQ-AI-0011 | AI22, AI23 ADD | Eligibility uses lifecycle evidence. Removal of a qualified artifact still waits for P4–P6 and stays off in this tree. | 3, after phase 2 | Not implemented |
+| REQ-AI-0012 | AI20 ADD, E15 EXTEND | Show download or rebuild cost when a supported source can state it. An unknown cost stays unknown. | 3 | Not implemented |
+| REQ-AI-0013 | AI25 ADD | Inventory agent-related containers and sandboxes. Persistent volumes stay protected (REQ-DEV-0001). | 3 | Not implemented |
+| REQ-AI-0014 | AI21 LATER | Agent session retention policies. Deferred to phase 7. | 7 | Not implemented |
+| REQ-AI-0015 | AI24 LATER | AI application permission inventory. Deferred to phase 6, under the same limits as REQ-PERM-0001. | 6 | Not implemented |
+| REQ-AI-0016 | E07, E08 ADD | Agent Completion Reconciliation. A completed, interrupted, resumed, forked, or abandoned session is judged only from evidence the adapter actually has. None of those states, alone, authorizes deletion. Conversations, memories, checkpoints, credentials, source, configuration, and active workspaces stay protected. | 3 | Not implemented |
+
+REQ-MANAGE-0004 already implements Claude scratchpad recognition and retains those directories (AI05 EXTEND). Other agents are not included. REQ-MANAGE-0006 carries AI02, AI08, and AI09 and is still planned. REQ-MANAGE-0007 carries AI10. A `.git` file is already protected as a linked worktree marker (F10). Worktree management is not implemented. REQ-MANAGE-0008 carries AI13 and is still planned. Secrets in MCP configuration stay unread.
+
+### 39.10 Browsers and communication applications (DEC-05)
+
+Supported browsers, when a layout is verified: Safari, Chrome, Brave, Firefox, Edge, and Arc. Supported communication and productivity applications, when a layout is verified: Slack, Discord, Teams, Zoom, Telegram, WhatsApp, Signal, Notion, and Spotify. Profiles, authentication state, saved passwords, local documents, communication history, offline media, user recordings, and attachments are protected. A folder named cache is not enough. Do not modify a third-party database with undocumented SQL.
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-BROWSER-0001 | B01, B02 ADD | Inventory browser caches, including GPU and shader caches, per verified profile. | 4 | Not implemented |
+| REQ-BROWSER-0002 | B03 ADD, E18 EXTEND | Profile-aware cleanup never treats the profile root as a cache. Authentication and stored passwords stay protected. | 4 | Not implemented |
+| REQ-BROWSER-0003 | B04 ADD | Leftovers of an uninstalled browser require the ownership evidence in REQ-OWN-0001. | 4 | Not implemented |
+| REQ-BROWSER-0004 | B05 ADD | Obsolete extension data is a review finding until the extension identity is confirmed unused. | 4 | Not implemented |
+| REQ-BROWSER-0005 | B08 ADD | Inventory messaging-application caches and clean only a qualified subset. | 4 | Not implemented |
+| REQ-BROWSER-0006 | B11 ADD | Discover Zoom recordings and label them as user recordings. Discovery does not authorize deletion. | 4 | Not implemented |
+| REQ-BROWSER-0007 | B06 LATER | Browser download-history management. Deferred. | Later | Not implemented |
+| REQ-BROWSER-0008 | B07 LATER | Cookies and website-storage management. Deferred. Privacy cleanup needs its own authorization and an audit record. | Later | Not implemented |
+| REQ-BROWSER-0009 | B09 LATER | Local mail attachment management. Deferred. | Later | Not implemented |
+| REQ-BROWSER-0010 | B10 LATER | Mail index rebuilding. Deferred. It is maintenance, not storage recovery. | Later | Not implemented |
+| REQ-BROWSER-0011 | B12 LATER | iMessage attachment analysis. Deferred. | Later | Not implemented |
+| REQ-BROWSER-0012 | B13 LATER | Offline media storage management. Deferred. | Later | Not implemented |
+
+### 39.11 Background activity (DEC-06)
+
+States that must stay distinct: installed, loaded, running, disabled, missing, inactive, shared, system-managed, and unknown. Do not terminate a process or disable a helper because of its name, its CPU, or an application that appears to be missing. Where the OS has no management API, report the capability as unavailable and point to the system setting. Do not add a daemon, a privileged helper, or a continuous scanner (REQ-AUTO-0001).
+
+`SMAppService` registers helpers inside the calling application's own bundle. It does not manage another vendor's login items or launch agents (`https://developer.apple.com/documentation/servicemanagement/smappservice`, read 5 December 2026).
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-BG-0001 | BG01, BG02, BG11, BG15 ADD | Inventory running applications and background processes, with CPU and memory when the platform reports them, and attribute a process to an application only with evidence. The current probe answers only whether a process is named `claude` or `codex` (REQ-SEC-0003). That probe is not this inventory. | 6 | Not implemented |
+| REQ-BG-0002 | BG03, BG04, BG05 ADD | Inventory login items, LaunchAgents, and LaunchDaemons from supported metadata. Listing is not disabling. | 6 | Not implemented |
+| REQ-BG-0003 | BG06 ADD | Discover helpers whose owning application is confirmed absent. A name mismatch is not confirmation. | 6 | Not implemented |
+| REQ-BG-0004 | BG07 ADD | Background Task Management inventory only where a supported API exists. Otherwise report unavailable. Do not call `sfltool`. | 6 | Not implemented |
+| REQ-BG-0005 | BG08, BG09 ADD | Inventory scheduled tasks and detect application updaters. Detection is not termination. | 6 | Not implemented |
+| REQ-BG-0006 | BG10 ADD | Inventory system extensions through a supported API. A missing API yields unknown. | 6 | Not implemented |
+| REQ-BG-0007 | BG12, BG13, BG14 LATER | Supported termination, disabling, and orphaned-service removal. Deferred until a documented mechanism and a separate authorization exist. | Later | Not implemented |
+
+### 39.12 Permissions and references (DEC-07)
+
+Custos must not claim it can list or revoke every third-party permission. An unobservable state is unavailable or unknown. Direct management that the OS does not offer becomes a user-guided System Settings handoff. Do not edit the TCC database, weaken SIP, or bypass Full Disk Access.
+
+Apple documents `tccutil reset` for making the system prompt again during development of the caller's own access (`https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos`, read 5 December 2026). That command is not this product's revocation feature. S09 stays LATER and, if it is ever built, has to use a supported mechanism and must not SQL-write `TCC.db`.
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-PERM-0001 | S01–S07 ADD | Inventory Full Disk Access, Accessibility, camera, microphone, screen recording, Files and Folders, and Automation only inside a supported boundary. Per-application enumeration that the OS does not allow stays unknown. | 6 | Not implemented |
+| REQ-PERM-0002 | S14 ADD | Report SIP status and other security posture the OS exposes for reading. Reporting does not change the setting. | 6 | Not implemented |
+| REQ-PERM-0003 | S08 LATER | Orphaned permission-reference management. Deferred. | Later | Not implemented |
+| REQ-PERM-0004 | S09 LATER | Supported permission revocation. Deferred. | Later | Not implemented |
+| REQ-PERM-0005 | S10 LATER | Firewall application-rule management. Deferred. | Later | Not implemented |
+| REQ-PERM-0006 | S11 REJECT | Do not bulk-delete Keychain credentials. | — | Rejected |
+| REQ-PERM-0007 | S15 REJECT | Do not bulk-remove `com.apple.quarantine` or other Gatekeeper attributes. | — | Rejected |
+| REQ-PERM-0008 | S16 REJECT | Do not delete the OCSP cache as a cleanup operation. | — | Rejected |
+
+Dock and shortcut proposal identifiers UI01–UI08 are not finding UI-01.
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-REF-0001 | UI01, UI02 ADD | Detect a Dock item whose application is confirmed missing, and remove it only by a supported user-guided action. Removing a shortcut is not uninstalling the application. | 5 | Not implemented |
+| REQ-REF-0002 | UI05 ADD | Discover stale shortcuts the same way. Do not edit an undocumented Dock or recent-items database. | 5 | Not implemented |
+| REQ-REF-0003 | UI03, UI04 LATER | Notification preference inventory and orphaned notification settings. Deferred. | Later | Not implemented |
+| REQ-REF-0004 | UI06, UI07 LATER | Recent-application and Finder recent-history management. Deferred. | Later | Not implemented |
+| REQ-REF-0005 | UI08 LATER | Open With duplicate references. Deferred. Rebuilding the Launch Services database is not approved as the implementation. | Later | Not implemented |
+
+### 39.13 Storage and health (DEC-08)
+
+F09 remains the byte vocabulary: logical, unique logical, unique allocated, potentially reclaimable, quarantined, and observed free-space change. ST10, ST11, and ST12 extend that vocabulary. They do not replace it. A treemap, if built, is a function. DEC-UX-001 leaves its appearance unselected.
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-STOR-0001 | ST02, ST03, ST09 ADD | Rank directories inside a granted root, including a project breakdown, and support a treemap interaction without prescribing its pixels. | 4 | Not implemented |
+| REQ-STOR-0002 | ST06 ADD | Discover old files as a review ranking. Age is not eligibility. | 4 | Not implemented |
+| REQ-STOR-0003 | ST13 ADD, E09 EXTEND | Storage growth history compares completed scans of the same root identity. A missing prior scan is unknown, not zero growth. | 4 | Not implemented |
+| REQ-STOR-0004 | ST14 ADD | A low-space or growth alert uses the volume figure already labeled as not reclaimable, plus the granted-root totals. It does not start a cleanup. | 4 | Not implemented |
+| REQ-STOR-0005 | ST15 ADD | An external disk is scanned only when the user grants it, with the same containment rules. | 4 | Not implemented |
+| REQ-STOR-0006 | ST16 ADD | Report Time Machine local snapshots when the OS provides a supported read. Do not delete snapshots. | 4 | Not implemented |
+| REQ-STOR-0007 | ST17 ADD | Report swap and other system-managed storage the OS exposes. Deletion is REQ-HEALTH-0004. | 4 | Not implemented |
+| REQ-STOR-0008 | ST18 ADD, E19 EXTEND | Report a cloud-sync footprint. Evicting a local copy is not deletion, and it must be labeled as such, because the server copy and other devices may remain. Sync roots stay protected (F10). | 4 | Not implemented |
+| REQ-STOR-0009 | E16 ADD | Container and virtual-machine storage analysis. Volumes and images that hold user data stay protected until a producer contract says otherwise. | 4 | Not implemented |
+| REQ-SCAN-0001 | E10 ADD | Incremental scanning may use a filesystem event as a dirty hint and then rescan. It does not authorize a background scanner (REQ-AUTO-0001). The current product does not watch folders. | 4 | Not implemented |
+| REQ-SCAN-0002 | ST05 EXTEND | Authorized content identity uses metadata grouping, hard-link awareness, then BLAKE3 of the bytes the user allowed, then an equality check and an identity re-check before any cleanup authorization. This mode is off in the default scan. | 4 | Not implemented |
+
+REQ-CLEAN-0103 carries ST04 and ST05. F09 already carries ST01, ST10, ST11, and ST12 for the labels and the APFS fields the scanner reads. Which other files share blocks, snapshot usage, and online-only placeholders remain unmeasured (P3).
+
+| ID | Proposal | Behavior | Phase | Status |
+|---|---|---|---|---|
+| REQ-HEALTH-0001 | H01–H07 ADD | Report CPU, memory, disk capacity, supported disk health, battery, and thermal conditions, warn on low space, and list applications that are consuming resources. Keep this separate from cleanup. Do not claim a speedup the measurement did not show. Host memory, model, and volume availability are already shown and are not this monitor. | 4 | Not implemented |
+| REQ-HEALTH-0002 | E25 ADD | Custos reports its own resident memory, file descriptors, and scan activity, and does not hide its own files from the inventory. | 8 | Not implemented |
+| REQ-HEALTH-0003 | H08–H11 LATER | Supported DNS-cache maintenance, Spotlight reindex assistance, font troubleshooting, and other supported maintenance. Deferred. Each one is maintenance, not a reclaimable-byte claim. | Later | Not implemented |
+| REQ-HEALTH-0004 | H12–H15 REJECT | Do not change system visual effects, purge RAM or offer a memory booster, delete CoreDuet databases, or delete swap and sleep-image files. | — | Rejected |
+
+### 39.14 Cross-cutting enhancements
+
+| ID | Proposal | Where it lives | Phase | Status |
+|---|---|---|---|---|
+| REQ-CLEAN-0006 | E20 ADD | Before a move, detect a conflict: file in use, identity changed, shared ownership, protected class, or a producer command already responsible. A conflict skips the item and explains why. | 2 | Not implemented |
+| REQ-CLEAN-0007 | E23 ADD | Import of an existing exclusion list is a reviewed mapping onto Custos path and class exclusions. A blind load of `~/.mac-cleanup-exclude` is not accepted. The import must not widen what may be deleted. | 4 | Not implemented |
+| REQ-AUTO-0004 | E14 ADD | A storage budget names a root, a class, a cap, and a window. It is standing consent and waits for phase 7 (REQ-AUTO-0002). | 7 | Not implemented |
+
+E11 extends REQ-CLEAN-0001: rules stay versioned, and a rule names the producer version it was checked against. An unknown version yields no executable action. The current rule set remains `custos.rules.v2`.
+
+E12 and E13 extend REQ-REC-0001. The journal and the interruption contract are still planned and still blocked on P5 and P6.
+
+E22 extends F08. A verified cleanup receipt records the evidence, the identity, the outcome, and how to recover. The current activity log is not that receipt. Grant, scan, cancel, revoke, and import events remain what they are.
+
+E24 extends REQ-AUTO-0002. Automation carries a resource budget: item count, byte cap, and a pause. Those caps are still not implemented.
+
+E01 through E04 are REQ-OWN-0001. Install lifecycle, a per-application manifest, historical ownership, and shared-dependency edges are stored as evidence, not as permission to delete.
+
+### 39.15 What the script does that Custos will not copy
+
+Read-only review of `mac-cleanup.sh` on 5 December 2026. The script was not run.
+
+The script's removal core (`safe_remove`) refuses an empty path, `/`, and the home directory. Its dry-run branch returns before `mv` or `rm` in that function. It still adds the measured size to a freed-byte total during dry-run, which is the wrong reclaim claim even when no byte was moved (F09). Quarantine is `mv` into `~/.mac-cleanup-staging`, and on failure it copies and then `rm -rf`. Paths under `/Library`, `/private`, and `/var` are removed with `sudo`. Aged cleanup deletes empty directories afterward. Failures are often discarded with `2>/dev/null || true`. `-y` skips ordinary confirmations. `-p` writes no log and is described as leaving no trace of the script.
+
+Those mechanisms are prohibited for Custos: a dry-run that is accounted as reclaimed space, quarantine by copy-and-delete, generic recursive deletion, suppressed failures, unrestricted automatic confirmation, privileged recursive removal, and deleting history to conceal the operation.
+
+The script also performs operations outside the approved decisions, or performs an approved area in a rejected way. They are unapproved observations. They are not requirements.
+
+| Script behavior | Lines observed | Disposition |
+|---|---|---|
+| Deletes Xcode Archives and the whole Maven local repository, pnpm store, and Go module cache | about 1479–1497 | Not adopted. Archives are protected. Those stores are producer-managed and are not generic delete targets. |
+| Ejects every mounted disk image with `hdiutil detach -force` | about 1189–1227 | Not adopted. REQ-DISK-0009 refuses a force detach of a busy image. |
+| Removes `.lproj` directories from signed applications | about 2045–2094 | Rejected. REQ-DISK-0013. |
+| Reads and resets TCC clients with `sqlite3` and `tccutil reset All` | about 2684–2723 | Not adopted. REQ-PERM-0004 stays later. SQL against `TCC.db` is prohibited. |
+| Deletes orphaned Keychain items | about 3271 | Rejected. REQ-PERM-0006. |
+| Removes `com.apple.quarantine` under Applications and Downloads | about 3581–3598 | Rejected. REQ-PERM-0007. |
+| Deletes OCSP cache data | about 3382 | Rejected. REQ-PERM-0008. |
+| Resets CoreDuet databases with `sudo rm` | about 3524–3541 | Rejected. REQ-HEALTH-0004. |
+| Flushes DNS, font caches, and rebuilds Launch Services with `lsregister -kill` | about 3544–3574 | Not adopted. Related proposals are LATER and do not name these commands. |
+| Writes Dock and accessibility animation defaults | about 4313–4322 | Rejected. REQ-HEALTH-0004. |
+| Spotlight reindex with `mdutil -E` | about 4342 | Not adopted. REQ-HEALTH-0003 stays later. |
+| Adobe caches, Quick Look thumbnails, and Dropbox or Google Drive caches as delete targets | about 1542, 1678, 2010 | Not adopted. Sync roots stay protected. |
+| Privacy mode that suppresses logs | about 31–36 and 117–124 | Not adopted. F08 requires a local history. Concealing it is prohibited. |
+
+Sleep-image and swap handling in the script is a report, and the script comments say they are not auto-removed (about 4260–4278). Reporting is REQ-STOR-0007. Deletion remains rejected.
+
+### 39.16 Feasibility limits recorded with this approval
+
+Checked 5 December 2026.
+
+- Signed bundles: Apple Technical Note TN2206, archived, says bundles should be treated as read-only after signing, and also says removing files from `.lproj` does not invalidate the signature. C16 stays rejected. Source: `https://developer.apple.com/library/archive/technotes/tn2206/_index.html`.
+- Login items and launch agents: `SMAppService` controls helpers inside the caller's bundle. Other vendors' items are a user or device-management concern. Source: `https://developer.apple.com/documentation/servicemanagement/smappservice`.
+- Privacy grants: `tccutil reset` is documented for development resets. It is not a documented inventory API, and it cannot grant access. Direct use of `TCC.db` is not a Custos contract. Source: `https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos`.
+- Background Task Management: no public application API was found that lists every other application's background items. REQ-BG-0004 therefore allows "unavailable".
+- APFS sharing: the current scanner already reads private size and the may-share flag (F09). It still does not attribute which files share blocks, and a quarantine move still must not be shown as freed space.
+- Default scan: REQ-SEC-0001 remains. BLAKE3 runs only in the separate mode REQ-SCAN-0002.
+- Each AI, browser, and developer layout named above is unverified against a current publisher document. Implementing one requires that check first. Section 18's Claude Code and Codex evidence is not evidence for the other targets.
+
+No approved ADD, EXTEND, LATER, or REJECT was changed to fit these limits. Where a mechanism is missing, the requirement stays and the status is unknown or unavailable.
+
+### 39.17 Traceability
+
+Every proposal identifier from the 5 December approval is in this table. Implementation "Partial" names an older slice only. The expansion itself is not verified.
+
+| Proposal | Decision | Canonical | Phase | Implementation | Verification |
+|---|---|---|---|---|---|
+
+| C01 | EXTEND | REQ-CLEAN-0100 | 4 | Partial: review-only cache directory names exist; qualified cleanup does not | Existing name rules tested; expansion not verified |
+| C02 | ADD | REQ-DISK-0001 | 4 | Not implemented | Not verified |
+| C03 | LATER | REQ-DISK-0010 | Later | Not implemented | Not verified |
+| C04 | ADD | REQ-DISK-0002 | 4 | Not implemented | Not verified |
+| C05 | ADD | REQ-DISK-0003 | 4 | Not implemented | Not verified |
+| C06 | ADD | REQ-DISK-0004 | 4 | Not implemented | Not verified |
+| C07 | ADD | REQ-DISK-0004 | 4 | Not implemented | Not verified |
+| C08 | ADD | REQ-DISK-0005 | 4 | Not implemented | Not verified |
+| C09 | ADD | REQ-DISK-0005 | 4 | Not implemented | Not verified |
+| C10 | ADD | REQ-DISK-0004 | 4 | Not implemented | Not verified |
+| C11 | ADD | REQ-DISK-0006 | 4 | Not implemented | Not verified |
+| C12 | ADD | REQ-DISK-0007 | 4 | Not implemented | Not verified |
+| C13 | ADD | REQ-DISK-0008 | 4 | Not implemented | Not verified |
+| C14 | ADD | REQ-DISK-0008 | 4 | Not implemented | Not verified |
+| C15 | ADD | REQ-DISK-0009 | 4 | Not implemented | Not verified |
+| C16 | REJECT | REQ-DISK-0013 | — | Rejected | Not verified |
+| C17 | LATER | REQ-DISK-0011 | Later | Not implemented | Not verified |
+| C18 | LATER | REQ-DISK-0012 | Later | Not implemented | Not verified |
+| A01 | ADD | REQ-APP-0001 | 5 | Not implemented | Not verified |
+| A02 | ADD | REQ-APP-0002 | 5 | Not implemented | Not verified |
+| A03 | ADD | REQ-APP-0001 | 5 | Not implemented | Not verified |
+| A04 | ADD | REQ-APP-0001 | 5 | Not implemented | Not verified |
+| A05 | ADD | REQ-APP-0003 | 5 | Not implemented | Not verified |
+| A06 | ADD | REQ-APP-0004 | 5 | Not implemented | Not verified |
+| A07 | EXTEND | REQ-CLEAN-0101 | 5 | Not implemented | Not verified |
+| A08 | EXTEND | REQ-CLEAN-0101 | 5 | Not implemented | Not verified |
+| A09 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A10 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A11 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A12 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A13 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A14 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A15 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A16 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| A17 | LATER | REQ-APP-0009 | Later | Not implemented | Not verified |
+| A18 | ADD | REQ-APP-0006 | 5 | Not implemented | Not verified |
+| A19 | ADD | REQ-APP-0007 | 5 | Not implemented | Not verified |
+| A20 | LATER | REQ-APP-0010 | Later | Not implemented | Not verified |
+| A21 | ADD | REQ-APP-0008 | 5 | Not implemented | Not verified |
+| D01 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D02 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D03 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D04 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D05 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D06 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D07 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D08 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D09 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D10 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D11 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D12 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D13 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D14 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D15 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D16 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D17 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D18 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D19 | ADD | REQ-DEV-0001 | 3 | Not implemented | Not verified |
+| D20 | ADD | REQ-DEV-0002 | 3 | Partial: six review-only directory names are classified; the rest of the list is not | Existing review-only rules tested; new names not verified |
+| AI01 | ADD | REQ-AI-0001 | 3 | Not implemented | Not verified |
+| AI02 | EXTEND | REQ-MANAGE-0006 | 3 | Not implemented | Not verified |
+| AI03 | EXTEND | REQ-AI-0002 | 3 | Partial: Claude and Codex layout counts exist; a size breakdown does not | Layout tests exist; breakdown not verified |
+| AI04 | ADD | REQ-AI-0003 | 3 | Not implemented | Not verified |
+| AI05 | EXTEND | REQ-MANAGE-0004 | 3 | Partial: the Claude scratchpad shape is retained; other agents are not classified | Scratchpad shape test exists; other agents not verified |
+| AI06 | ADD | REQ-AI-0004 | 3 | Not implemented | Not verified |
+| AI07 | ADD | REQ-AI-0005 | 3 | Not implemented | Not verified |
+| AI08 | EXTEND | REQ-MANAGE-0006 | 3 | Not implemented | Not verified |
+| AI09 | EXTEND | REQ-MANAGE-0006 | 3 | Not implemented | Not verified |
+| AI10 | EXTEND | REQ-MANAGE-0007 | 3 | Partial: a .git file is protected as a worktree marker; worktree management is not implemented | Worktree protection test exists; management not verified |
+| AI11 | ADD | REQ-AI-0006 | 3 | Partial: Claude state directories are protected; checkpoint management is not implemented | Claude protection tests exist; checkpoint management not verified |
+| AI12 | ADD | REQ-AI-0007 | 3 | Not implemented | Not verified |
+| AI13 | EXTEND | REQ-MANAGE-0008 | 3 | Not implemented | Not verified |
+| AI14 | ADD | REQ-AI-0008 | 3 | Not implemented | Not verified |
+| AI15 | ADD | REQ-AI-0008 | 3 | Not implemented | Not verified |
+| AI16 | ADD | REQ-AI-0009 | 3 | Not implemented | Not verified |
+| AI17 | ADD | REQ-AI-0010 | 3 | Not implemented | Not verified |
+| AI18 | ADD | REQ-AI-0010 | 3 | Not implemented | Not verified |
+| AI19 | ADD | REQ-AI-0010 | 3 | Not implemented | Not verified |
+| AI20 | ADD | REQ-AI-0012 | 3 | Not implemented | Not verified |
+| AI21 | LATER | REQ-AI-0014 | 7 | Not implemented | Not verified |
+| AI22 | ADD | REQ-AI-0011 | 3, after phase 2 | Not implemented | Not verified |
+| AI23 | ADD | REQ-AI-0011 | 3, after phase 2 | Not implemented | Not verified |
+| AI24 | LATER | REQ-AI-0015 | 6 | Not implemented | Not verified |
+| AI25 | ADD | REQ-AI-0013 | 3 | Not implemented | Not verified |
+| B01 | ADD | REQ-BROWSER-0001 | 4 | Not implemented | Not verified |
+| B02 | ADD | REQ-BROWSER-0001 | 4 | Not implemented | Not verified |
+| B03 | ADD | REQ-BROWSER-0002 | 4 | Not implemented | Not verified |
+| B04 | ADD | REQ-BROWSER-0003 | 4 | Not implemented | Not verified |
+| B05 | ADD | REQ-BROWSER-0004 | 4 | Not implemented | Not verified |
+| B06 | LATER | REQ-BROWSER-0007 | Later | Not implemented | Not verified |
+| B07 | LATER | REQ-BROWSER-0008 | Later | Not implemented | Not verified |
+| B08 | ADD | REQ-BROWSER-0005 | 4 | Not implemented | Not verified |
+| B09 | LATER | REQ-BROWSER-0009 | Later | Not implemented | Not verified |
+| B10 | LATER | REQ-BROWSER-0010 | Later | Not implemented | Not verified |
+| B11 | ADD | REQ-BROWSER-0006 | 4 | Not implemented | Not verified |
+| B12 | LATER | REQ-BROWSER-0011 | Later | Not implemented | Not verified |
+| B13 | LATER | REQ-BROWSER-0012 | Later | Not implemented | Not verified |
+| BG01 | ADD | REQ-BG-0001 | 6 | Not implemented | Not verified |
+| BG02 | ADD | REQ-BG-0001 | 6 | Not implemented | Not verified |
+| BG03 | ADD | REQ-BG-0002 | 6 | Not implemented | Not verified |
+| BG04 | ADD | REQ-BG-0002 | 6 | Not implemented | Not verified |
+| BG05 | ADD | REQ-BG-0002 | 6 | Not implemented | Not verified |
+| BG06 | ADD | REQ-BG-0003 | 6 | Not implemented | Not verified |
+| BG07 | ADD | REQ-BG-0004 | 6 | Not implemented | Not verified |
+| BG08 | ADD | REQ-BG-0005 | 6 | Not implemented | Not verified |
+| BG09 | ADD | REQ-BG-0005 | 6 | Not implemented | Not verified |
+| BG10 | ADD | REQ-BG-0006 | 6 | Not implemented | Not verified |
+| BG11 | ADD | REQ-BG-0001 | 6 | Not implemented | Not verified |
+| BG12 | LATER | REQ-BG-0007 | Later | Not implemented | Not verified |
+| BG13 | LATER | REQ-BG-0007 | Later | Not implemented | Not verified |
+| BG14 | LATER | REQ-BG-0007 | Later | Not implemented | Not verified |
+| BG15 | ADD | REQ-BG-0001 | 6 | Not implemented | Not verified |
+| S01 | ADD | REQ-PERM-0001 | 6 | Not implemented | Not verified |
+| S02 | ADD | REQ-PERM-0001 | 6 | Not implemented | Not verified |
+| S03 | ADD | REQ-PERM-0001 | 6 | Not implemented | Not verified |
+| S04 | ADD | REQ-PERM-0001 | 6 | Not implemented | Not verified |
+| S05 | ADD | REQ-PERM-0001 | 6 | Not implemented | Not verified |
+| S06 | ADD | REQ-PERM-0001 | 6 | Not implemented | Not verified |
+| S07 | ADD | REQ-PERM-0001 | 6 | Not implemented | Not verified |
+| S08 | LATER | REQ-PERM-0003 | Later | Not implemented | Not verified |
+| S09 | LATER | REQ-PERM-0004 | Later | Not implemented | Not verified |
+| S10 | LATER | REQ-PERM-0005 | Later | Not implemented | Not verified |
+| S11 | REJECT | REQ-PERM-0006 | — | Rejected | Not verified |
+| S12 | ADD | REQ-APP-0006 | 5 | Not implemented | Not verified |
+| S13 | LATER | REQ-APP-0011 | Later | Not implemented | Not verified |
+| S14 | ADD | REQ-PERM-0002 | 6 | Not implemented | Not verified |
+| S15 | REJECT | REQ-PERM-0007 | — | Rejected | Not verified |
+| S16 | REJECT | REQ-PERM-0008 | — | Rejected | Not verified |
+| UI01 (proposal) | ADD | REQ-REF-0001 | 5 | Not implemented | Not verified |
+| UI02 (proposal) | ADD | REQ-REF-0001 | 5 | Not implemented | Not verified |
+| UI03 (proposal) | LATER | REQ-REF-0003 | Later | Not implemented | Not verified |
+| UI04 (proposal) | LATER | REQ-REF-0003 | Later | Not implemented | Not verified |
+| UI05 (proposal) | ADD | REQ-REF-0002 | 5 | Not implemented | Not verified |
+| UI06 (proposal) | LATER | REQ-REF-0004 | Later | Not implemented | Not verified |
+| UI07 (proposal) | LATER | REQ-REF-0004 | Later | Not implemented | Not verified |
+| UI08 (proposal) | LATER | REQ-REF-0005 | Later | Not implemented | Not verified |
+| ST01 | EXTEND | F09 | 4 | Partial: logical, unique, allocated, unshared, and may-share labels exist; a directory breakdown does not | F09 label tests exist; breakdown not verified |
+| ST02 | ADD | REQ-STOR-0001 | 4 | Not implemented | Not verified |
+| ST03 | ADD | REQ-STOR-0001 | 4 | Not implemented | Not verified |
+| ST04 | EXTEND | REQ-CLEAN-0103 | 4 | Not implemented | Not verified |
+| ST05 | EXTEND | REQ-CLEAN-0103 | 4 | Not implemented | Not verified |
+| ST06 | ADD | REQ-STOR-0002 | 4 | Not implemented | Not verified |
+| ST07 | ADD | REQ-APP-0002 | 5 | Not implemented | Not verified |
+| ST08 | EXTEND | REQ-AI-0002 | 3 | Partial: Claude and Codex layout counts exist; agent storage breakdown does not | Layout tests exist; breakdown not verified |
+| ST09 | ADD | REQ-STOR-0001 | 4 | Not implemented | Not verified |
+| ST10 | EXTEND | F09 | 4 | Partial: APFS private size and the may-share flag are reported per file; which files share blocks is not | F09 attribute tests exist; full clone attribution not verified |
+| ST11 | EXTEND | F09 | 4 | Partial: hard links and sparse files are accounted; this is not a general large-file or duplicate finder | Link and sparse-file tests exist; expansion not verified |
+| ST12 | EXTEND | F09 | 4 | Partial: the scanned volume's statfs availability is shown and labeled as not reclaimable | Volume label is rendered in the app-model test; multi-volume accounting not verified |
+| ST13 | ADD | REQ-STOR-0003 | 4 | Not implemented | Not verified |
+| ST14 | ADD | REQ-STOR-0004 | 4 | Not implemented | Not verified |
+| ST15 | ADD | REQ-STOR-0005 | 4 | Not implemented | Not verified |
+| ST16 | ADD | REQ-STOR-0006 | 4 | Not implemented | Not verified |
+| ST17 | ADD | REQ-STOR-0007 | 4 | Not implemented | Not verified |
+| ST18 | ADD | REQ-STOR-0008 | 4 | Not implemented | Not verified |
+| H01 | ADD | REQ-HEALTH-0001 | 4 | Not implemented | Not verified |
+| H02 | ADD | REQ-HEALTH-0001 | 4 | Not implemented | Not verified |
+| H03 | ADD | REQ-HEALTH-0001 | 4 | Not implemented | Not verified |
+| H04 | ADD | REQ-HEALTH-0001 | 4 | Not implemented | Not verified |
+| H05 | ADD | REQ-HEALTH-0001 | 4 | Not implemented | Not verified |
+| H06 | ADD | REQ-HEALTH-0001 | 4 | Not implemented | Not verified |
+| H07 | ADD | REQ-HEALTH-0001 | 4 | Not implemented | Not verified |
+| H08 | LATER | REQ-HEALTH-0003 | Later | Not implemented | Not verified |
+| H09 | LATER | REQ-HEALTH-0003 | Later | Not implemented | Not verified |
+| H10 | LATER | REQ-HEALTH-0003 | Later | Not implemented | Not verified |
+| H11 | LATER | REQ-HEALTH-0003 | Later | Not implemented | Not verified |
+| H12 | REJECT | REQ-HEALTH-0004 | — | Rejected | Not verified |
+| H13 | REJECT | REQ-HEALTH-0004 | — | Rejected | Not verified |
+| H14 | REJECT | REQ-HEALTH-0004 | — | Rejected | Not verified |
+| H15 | REJECT | REQ-HEALTH-0004 | — | Rejected | Not verified |
+| E01 | ADD | REQ-OWN-0001 | 5 | Not implemented | Not verified |
+| E02 | ADD | REQ-OWN-0001 | 5 | Not implemented | Not verified |
+| E03 | ADD | REQ-OWN-0001 | 5 | Not implemented | Not verified |
+| E04 | ADD | REQ-OWN-0001 | 5 | Not implemented | Not verified |
+| E05 | ADD | REQ-APP-0005 | 5 | Not implemented | Not verified |
+| E06 | EXTEND | REQ-APP-0008 | 5 | Not implemented | Not verified |
+| E07 | ADD | REQ-AI-0016 | 3 | Not implemented | Not verified |
+| E08 | ADD | REQ-AI-0016 | 3 | Not implemented | Not verified |
+| E09 | EXTEND | REQ-STOR-0003 | 4 | Not implemented | Not verified |
+| E10 | ADD | REQ-SCAN-0001 | 4 | Not implemented | Not verified |
+| E11 | EXTEND | REQ-CLEAN-0001 | 2 | Partial: rules are versioned as custos.rules.v2; producer-version pinning for new ecosystems is not | Current rule tests exist; new ecosystems not verified |
+| E12 | EXTEND | REQ-REC-0001 | 2 | Partial: SQLite holds settings; the recovery journal does not exist | Settings tests exist; journal not verified |
+| E13 | EXTEND | REQ-REC-0001 | 2 | Not implemented | Not verified |
+| E14 | ADD | REQ-AUTO-0004 | 7 | Not implemented | Not verified |
+| E15 | EXTEND | REQ-AI-0012 | 3 | Not implemented | Not verified |
+| E16 | ADD | REQ-STOR-0009 | 4 | Not implemented | Not verified |
+| E17 | EXTEND | REQ-AI-0010 | 3 | Not implemented | Not verified |
+| E18 | EXTEND | REQ-BROWSER-0002 | 4 | Not implemented | Not verified |
+| E19 | EXTEND | REQ-STOR-0008 | 4 | Not implemented | Not verified |
+| E20 | ADD | REQ-CLEAN-0006 | 2 | Not implemented | Not verified |
+| E21 | EXTEND | REQ-APP-0003 | 5 | Not implemented | Not verified |
+| E22 | EXTEND | F08 | 2 | Partial: grant, scan, cancel, revoke, and import events are stored; a cleanup receipt is not | Activity-log tests exist; receipts not verified |
+| E23 | ADD | REQ-CLEAN-0007 | 4 | Not implemented | Not verified |
+| E24 | EXTEND | REQ-AUTO-0002 | 7 | Not implemented | Not verified |
+| E25 | ADD | REQ-HEALTH-0002 | 8 | Not implemented | Not verified |
+
+
+Rejected rows stay rejected. Later rows are not scheduled into phase 1 or phase 2. Partial rows do not make the new behavior available. No row in this table was release-verified on 5 December 2026.
 
 ## Appendix A. Stage 0 probe sources
 
