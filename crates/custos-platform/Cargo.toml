@@ -16,6 +16,7 @@ rustix.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+custos-store.workspace = true
 tempfile.workspace = true
 
 [lints]

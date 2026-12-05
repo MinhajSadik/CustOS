@@ -273,6 +273,7 @@ version = "0.2.0"
 dependencies = [
  "custos-core",
  "custos-scan",
+ "custos-store",
  "libc",
  "rustix",
  "tempfile",

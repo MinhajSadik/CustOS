@@ -23,8 +23,8 @@ pub use go_cache::{
 };
 pub use inventory::{ActivityEvidence, AgentCount, AgentFamily, AgentLayout, AgentReducer, AgentReport};
 pub use model::{
-    BlockSharing, CatalogEntry, DirectoryJob, EntryKind, FileIdentity, PathScope, RootState, ScanBudget,
-    StorageTotals, TotalsAccumulator,
+    BlockSharing, CatalogEntry, DirectoryJob, EntryKind, FileFingerprint, FileIdentity, PathScope,
+    RootState, ScanBudget, StorageTotals, TotalsAccumulator,
 };
 pub use plan::{CleanupPlan, PLAN_STATEMENT, PlanExclusions};
 pub use preview::{PreviewStatus, PreviewValidity, Revalidation, SnapshotCoverage};

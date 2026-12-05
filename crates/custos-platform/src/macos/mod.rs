@@ -1,5 +1,7 @@
 #[allow(unsafe_code)]
 mod attributes;
+#[allow(unsafe_code)]
+mod custody;
 mod lister;
 mod probes;
 #[allow(unsafe_code)]
@@ -10,6 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use custos_core::{Capability, CoverageGap, DirectoryJob, HostFacts, ProcessObservation, VolumeReading};
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform};
 
+pub use custody::{
+    CustodyError, RestoreOutcome, directory_device, fingerprint_at, move_to_custody, open_fixture_directory,
+    restore_from_custody, volume_supports_rename_excl, write_fixture_file,
+};
 pub use lister::{MacRoot, containment_capability};
 pub use probes::{host_facts, process_observation, volume_reading};
 

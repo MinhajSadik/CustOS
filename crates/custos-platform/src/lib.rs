@@ -3,8 +3,10 @@ mod macos;
 
 #[cfg(target_os = "macos")]
 pub use macos::{
-    MacPlatform, MacRoot, containment_capability, host_facts, platform_capabilities, process_observation,
-    volume_reading,
+    CustodyError, MacPlatform, MacRoot, RestoreOutcome, containment_capability, directory_device,
+    fingerprint_at, host_facts, move_to_custody, open_fixture_directory, platform_capabilities,
+    process_observation, restore_from_custody, volume_reading, volume_supports_rename_excl,
+    write_fixture_file,
 };
 
 #[cfg(target_os = "macos")]

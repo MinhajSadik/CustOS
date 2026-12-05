@@ -13,6 +13,23 @@ pub struct FileIdentity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FileFingerprint {
+    pub device: u64,
+    pub inode: u64,
+    pub size: u64,
+    pub modified_at: i64,
+}
+
+impl FileFingerprint {
+    pub fn identity(self) -> FileIdentity {
+        FileIdentity {
+            device: self.device,
+            inode: self.inode,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RootState {
     pub identity: FileIdentity,
