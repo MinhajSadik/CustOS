@@ -260,6 +260,23 @@ pub fn is_hex_byte_dir(name: &str) -> bool {
     bytes.len() == 2 && bytes.iter().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+pub fn go_trim_subdir_would_delete(entry: &CatalogEntry, now_secs: i64) -> bool {
+    if entry.kind != EntryKind::Regular {
+        return false;
+    }
+    let name = entry.name.as_str();
+    if !(name.ends_with("-a") || name.ends_with("-d")) {
+        return false;
+    }
+    let Some(modified_at) = entry.modified_at else {
+        return false;
+    };
+    if modified_at > now_secs {
+        return false;
+    }
+    now_secs.saturating_sub(modified_at) > TRIM_AGE_SECONDS
+}
+
 fn has_hex_byte_parent(relative_path: &str) -> bool {
     let Some((parent, _)) = relative_path.rsplit_once('/') else {
         return false;
@@ -606,5 +623,64 @@ mod tests {
             finished.findings[0].relative_path,
             format!("nested/go-build/ab/{name}")
         );
+    }
+
+    #[test]
+    fn eligible_set_matches_go_trim_on_the_same_fixture() {
+        let now = 1_700_000_000i64;
+        let old = now - TRIM_AGE_SECONDS - 1;
+        let boundary = now - TRIM_AGE_SECONDS;
+        let recent = now - 60;
+        let mut reducer = verified_cache(now);
+        let rows = [
+            ("go-build/ab", hash_name("a"), EntryKind::Regular, 1u64, Some(old), true),
+            ("go-build/ab", hash_name("d"), EntryKind::Regular, 1, Some(old), true),
+            ("go-build/cd", hash_name("a"), EntryKind::Regular, 1, Some(boundary), false),
+            ("go-build/cd", hash_name("d"), EntryKind::Regular, 1, Some(recent), false),
+            ("go-build/ef", hash_name("a"), EntryKind::Regular, 2, Some(old), false),
+            ("go-build/ef", hash_name("d"), EntryKind::Directory, 1, Some(old), false),
+            ("go-build/11", format!("{}-a", "0".repeat(63)), EntryKind::Regular, 1, Some(old), false),
+        ];
+        let mut inode = 500u64;
+        let mut expected = Vec::new();
+        for (parent, name, kind, links, mtime, want_eligible) in &rows {
+            let path = format!("{parent}/{name}");
+            let item = entry(&path, *kind, inode, *links, *mtime);
+            inode += 1;
+            let in_class = item.kind == EntryKind::Regular
+                && item.link_count == 1
+                && is_trim_entry_name(&item.name)
+                && has_hex_byte_parent(&item.relative_path);
+            let go_would = go_trim_subdir_would_delete(&item, now);
+            assert_eq!(*want_eligible, in_class && go_would, "{path}");
+            if *want_eligible {
+                expected.push(path);
+            }
+            reducer.observe(&item);
+        }
+        expected.sort();
+        let finished = reducer.finish(now * 1000, &ProcessObservation::default());
+        let mut got: Vec<String> = finished
+            .findings
+            .iter()
+            .map(|finding| finding.relative_path.clone())
+            .collect();
+        got.sort();
+        assert_eq!(got, expected);
+
+        let mut busy = verified_cache(now);
+        for (parent, name, kind, links, mtime, _) in &rows {
+            busy.observe(&entry(&format!("{parent}/{name}"), *kind, inode, *links, *mtime));
+            inode += 1;
+        }
+        let blocked = busy.finish(
+            now * 1000,
+            &ProcessObservation {
+                go_name_observed: true,
+                ..ProcessObservation::default()
+            },
+        );
+        assert!(blocked.findings.is_empty());
+        assert!(blocked.verified_roots.contains("go-build"));
     }
 }

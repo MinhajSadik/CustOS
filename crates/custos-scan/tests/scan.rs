@@ -772,6 +772,67 @@ fn go_build_cache_trim_entries_are_detected_and_never_executable() {
 }
 
 #[test]
+fn real_go_cache_layout_is_recognized() {
+    let go = std::process::Command::new("go")
+        .args(["version"])
+        .output()
+        .expect("go version");
+    assert!(go.status.success(), "go must be installed for this test");
+    let version = String::from_utf8_lossy(&go.stdout);
+    assert!(
+        version.contains("go1.27.3"),
+        "layout is pinned to Go 1.27.3, got {version}"
+    );
+
+    let temp = tempfile::tempdir().expect("root");
+    let cache = temp.path().join("gocache");
+    let work = temp.path().join("src");
+    fs::create_dir_all(&work).expect("src");
+    write(
+        &work.join("go.mod"),
+        "module custos.test/gocache\n\ngo 1.27\n",
+    );
+    write(&work.join("main.go"), "package main\nfunc main() {}\n");
+    let status = std::process::Command::new("go")
+        .args(["build", "-o", "out"])
+        .current_dir(&work)
+        .env("GOCACHE", &cache)
+        .env("GOENV", "off")
+        .env("GOPROXY", "off")
+        .status()
+        .expect("go build");
+    assert!(status.success(), "go build under GOCACHE");
+    assert!(cache.join("README").is_file());
+    assert!(cache.join("trim.txt").is_file());
+
+    let snapshot = scan(
+        &MacPlatform::new(),
+        cache.to_str().expect("utf8"),
+        ScanBudget::read_only_default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert!(
+        snapshot.gaps.is_empty(),
+        "unexpected gaps: {:?}",
+        snapshot.gaps
+    );
+    assert!(
+        !snapshot
+            .findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::PackageOrBuildDirectory
+                && finding.relative_path.is_empty()),
+        "verified go cache root should not stay as packageOrBuildDirectory: {:?}",
+        snapshot.findings
+    );
+    let hex_dirs = (0u8..=255)
+        .filter(|index| cache.join(format!("{index:02x}")).is_dir())
+        .count();
+    assert_eq!(hex_dirs, 256);
+}
+
+#[test]
 fn an_acl_that_changes_access_to_the_root_changes_its_state() {
     let folder = tempfile::tempdir().expect("tempdir");
     write(&folder.path().join("inside/file.txt"), "x");
