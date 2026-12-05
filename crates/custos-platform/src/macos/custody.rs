@@ -6,6 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use custos_core::FileFingerprint;
+use custos_store::{CustodyRecord, CustodyState, ReconcileDecision};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 
@@ -365,6 +366,162 @@ pub fn restore_from_custody(
 
 pub fn open_fixture_directory(path: &Path) -> Result<OwnedFd, CustodyError> {
     open_directory(path)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathPresence {
+    Absent,
+    Matches(FileFingerprint),
+    Mismatch,
+    NotRegular,
+}
+
+pub fn observe_path(
+    directory: BorrowedFd<'_>,
+    name: &str,
+    expected: &FileFingerprint,
+) -> Result<PathPresence, CustodyError> {
+    let c_name = c_name(name)?;
+    let stat = match rustix::fs::statat(
+        directory,
+        OsStr::from_bytes(c_name.as_bytes()),
+        AtFlags::SYMLINK_NOFOLLOW,
+    ) {
+        Ok(stat) => stat,
+        Err(errno) if errno == Errno::NOENT => return Ok(PathPresence::Absent),
+        Err(errno) => return Err(errno_error(errno)),
+    };
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Ok(PathPresence::NotRegular);
+    }
+    let current = fingerprint_from_stat(&stat)?;
+    if &current == expected {
+        Ok(PathPresence::Matches(current))
+    } else {
+        Ok(PathPresence::Mismatch)
+    }
+}
+
+pub fn reconcile_interrupted_move(
+    record: &CustodyRecord,
+    source_directory: BorrowedFd<'_>,
+    custody_directory: BorrowedFd<'_>,
+) -> Result<(ReconcileDecision, Option<FileFingerprint>), CustodyError> {
+    let source = observe_path(source_directory, &record.source_name, &record.fingerprint)?;
+    let custody = observe_path(custody_directory, &record.custody_name, &record.fingerprint)?;
+    Ok(match record.state {
+        CustodyState::Planned => match (&source, &custody) {
+            (PathPresence::Matches(_), PathPresence::Absent) => {
+                (ReconcileDecision::Keep(CustodyState::Planned), None)
+            }
+            (PathPresence::Absent, PathPresence::Matches(found)) => {
+                (ReconcileDecision::ConfirmCustody, Some(*found))
+            }
+            (PathPresence::Matches(_), PathPresence::Matches(_)) => (
+                ReconcileDecision::Unresolved(
+                    "Both the source and custody paths hold the planned identity. Both copies were kept.",
+                ),
+                None,
+            ),
+            (PathPresence::Absent, PathPresence::Absent) => (
+                ReconcileDecision::Unresolved(
+                    "Neither the source nor the custody path holds the planned file.",
+                ),
+                None,
+            ),
+            (PathPresence::Mismatch, _) | (_, PathPresence::Mismatch) => (
+                ReconcileDecision::Unresolved(
+                    "A path holds a different identity than the planned fingerprint.",
+                ),
+                None,
+            ),
+            (PathPresence::NotRegular, _) | (_, PathPresence::NotRegular) => (
+                ReconcileDecision::Unresolved(
+                    "A planned path is no longer a regular file.",
+                ),
+                None,
+            ),
+        },
+        CustodyState::IntentRecorded => match (&source, &custody) {
+            (PathPresence::Matches(_), PathPresence::Absent) => (
+                ReconcileDecision::Keep(CustodyState::Planned),
+                None,
+            ),
+            (PathPresence::Absent, PathPresence::Matches(found)) => {
+                (ReconcileDecision::ConfirmCustody, Some(*found))
+            }
+            (PathPresence::Matches(_), PathPresence::Matches(_)) => (
+                ReconcileDecision::Unresolved(
+                    "Both the source and custody paths hold the intended identity. Both copies were kept.",
+                ),
+                None,
+            ),
+            (PathPresence::Absent, PathPresence::Absent) => (
+                ReconcileDecision::Unresolved(
+                    "Neither the source nor the custody path holds the intended file.",
+                ),
+                None,
+            ),
+            (PathPresence::Mismatch, PathPresence::Absent) => (
+                ReconcileDecision::Skip(
+                    "The source identity changed after intent was recorded. The move was skipped.",
+                ),
+                None,
+            ),
+            (_, PathPresence::Mismatch) | (PathPresence::Mismatch, _) => (
+                ReconcileDecision::Unresolved(
+                    "A path holds a different identity than the intended fingerprint.",
+                ),
+                None,
+            ),
+            (PathPresence::NotRegular, _) | (_, PathPresence::NotRegular) => (
+                ReconcileDecision::Unresolved(
+                    "An intended path is no longer a regular file.",
+                ),
+                None,
+            ),
+        },
+        CustodyState::CustodyConfirmed => match (&source, &custody) {
+            (PathPresence::Absent, PathPresence::Matches(_)) => {
+                (ReconcileDecision::Keep(CustodyState::CustodyConfirmed), None)
+            }
+            (PathPresence::Matches(_), PathPresence::Matches(_)) => (
+                ReconcileDecision::Unresolved(
+                    "Both the source and custody paths hold the confirmed identity. Both copies were kept.",
+                ),
+                None,
+            ),
+            (PathPresence::Absent, PathPresence::Absent) => (
+                ReconcileDecision::Unresolved(
+                    "Neither the source nor the custody path holds the confirmed file.",
+                ),
+                None,
+            ),
+            (PathPresence::Matches(_), PathPresence::Absent) => (
+                ReconcileDecision::Unresolved(
+                    "Custody is missing and the source path holds the confirmed identity.",
+                ),
+                None,
+            ),
+            (PathPresence::Mismatch, _) | (_, PathPresence::Mismatch) => (
+                ReconcileDecision::Unresolved(
+                    "A path holds a different identity than the confirmed fingerprint.",
+                ),
+                None,
+            ),
+            (PathPresence::NotRegular, _) | (_, PathPresence::NotRegular) => (
+                ReconcileDecision::Unresolved(
+                    "A confirmed path is no longer a regular file.",
+                ),
+                None,
+            ),
+        },
+        CustodyState::Restored
+        | CustodyState::OccupiedIdentical
+        | CustodyState::Skipped
+        | CustodyState::Refused
+        | CustodyState::Unresolved => (ReconcileDecision::Keep(record.state), None),
+    })
 }
 
 pub fn write_fixture_file(directory: &Path, name: &str, bytes: &[u8]) -> Result<FileFingerprint, CustodyError> {

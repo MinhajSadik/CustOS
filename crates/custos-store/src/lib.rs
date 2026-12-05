@@ -9,7 +9,7 @@ mod store;
 pub use date::parse_internet_date;
 pub use journal::{
     CustodyJournal, CustodyRecord, CustodyState, JOURNAL_APPLICATION_ID, JOURNAL_DATABASE_NAME,
-    JOURNAL_SCHEMA_VERSION, JournalError,
+    JOURNAL_SCHEMA_VERSION, JournalError, ReconcileDecision,
 };
 pub use legacy::{LegacyError, LegacyState, parse_legacy};
 pub use state::{ActivityEvent, ClassExclusion, Exclusion, Grant, PersistedState};

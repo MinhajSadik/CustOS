@@ -13,8 +13,9 @@ use custos_core::{Capability, CoverageGap, DirectoryJob, HostFacts, ProcessObser
 use custos_scan::{CancelToken, DirectoryPage, PreparedRoot, ScanPlatform};
 
 pub use custody::{
-    CustodyError, RestoreOutcome, directory_device, fingerprint_at, move_to_custody, open_fixture_directory,
-    restore_from_custody, volume_supports_rename_excl, write_fixture_file,
+    CustodyError, PathPresence, RestoreOutcome, directory_device, fingerprint_at, move_to_custody,
+    observe_path, open_fixture_directory, reconcile_interrupted_move, restore_from_custody,
+    volume_supports_rename_excl, write_fixture_file,
 };
 pub use lister::{MacRoot, containment_capability};
 pub use probes::{host_facts, process_observation, volume_reading};

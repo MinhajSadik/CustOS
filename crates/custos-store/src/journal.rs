@@ -35,6 +35,7 @@ pub enum CustodyState {
     OccupiedIdentical,
     Skipped,
     Refused,
+    Unresolved,
 }
 
 impl CustodyState {
@@ -47,6 +48,7 @@ impl CustodyState {
             Self::OccupiedIdentical => "occupied_identical",
             Self::Skipped => "skipped",
             Self::Refused => "refused",
+            Self::Unresolved => "unresolved",
         }
     }
 
@@ -59,6 +61,7 @@ impl CustodyState {
             "occupied_identical" => Some(Self::OccupiedIdentical),
             "skipped" => Some(Self::Skipped),
             "refused" => Some(Self::Refused),
+            "unresolved" => Some(Self::Unresolved),
             _ => None,
         }
     }
@@ -200,6 +203,30 @@ impl CustodyJournal {
         self.set_state(id, CustodyState::Refused, Some(reason), now_ms)
     }
 
+    pub fn mark_unresolved(&mut self, id: i64, reason: &str, now_ms: i64) -> Result<(), JournalError> {
+        self.set_state(id, CustodyState::Unresolved, Some(reason), now_ms)
+    }
+
+    pub fn apply_reconcile(
+        &mut self,
+        id: i64,
+        decision: ReconcileDecision,
+        fingerprint: Option<FileFingerprint>,
+        now_ms: i64,
+    ) -> Result<(), JournalError> {
+        match decision {
+            ReconcileDecision::Keep(state) => self.set_state(id, state, None, now_ms),
+            ReconcileDecision::ConfirmCustody => {
+                let fingerprint = fingerprint.ok_or_else(|| {
+                    JournalError::Message("custody confirm requires a fingerprint".to_owned())
+                })?;
+                self.confirm_custody(id, fingerprint, now_ms)
+            }
+            ReconcileDecision::Unresolved(reason) => self.mark_unresolved(id, reason, now_ms),
+            ReconcileDecision::Skip(reason) => self.mark_skipped(id, reason, now_ms),
+        }
+    }
+
     pub fn get(&self, id: i64) -> Result<Option<CustodyRecord>, JournalError> {
         self.connection
             .query_row(
@@ -258,6 +285,14 @@ impl CustodyJournal {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconcileDecision {
+    Keep(CustodyState),
+    ConfirmCustody,
+    Unresolved(&'static str),
+    Skip(&'static str),
 }
 
 #[cfg(test)]
