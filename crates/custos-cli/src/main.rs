@@ -1,37 +1,37 @@
-use std::path::Path;
+use std::env;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use custos_core::{
     CleanupPlan, CoverageGap, DEFAULT_SCAN_DEPTH, FindingKind, MAXIMUM_CATALOG_ENTRIES,
-    MAXIMUM_DIRECTORY_WORKERS, PlanExclusions, PreviewStatus, PreviewValidity, Revalidation, ScanBudget,
-    ScanSnapshot, SnapshotCoverage,
+    MAXIMUM_DIRECTORY_WORKERS, PreviewStatus, PreviewValidity, ScanBudget, ScanSnapshot,
+    SnapshotCoverage,
 };
-use custos_scan::{CancelToken, ScanPlatform, scan};
-use custos_session::{BuildInfo, Session};
+use custos_session::{BuildInfo, MutationOutcome, MutationStatus, Session, SessionError};
 use serde_json::json;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "custos",
     version,
-    about = "Custos inventory and gated Go build-cache custody. Metadata-only scans; never reads file contents; purge stays off."
+    about = "Custos inventory and gated Go build-cache custody. Metadata-only; purge stays off.",
+    after_help = "Examples:\n  custos scan\n  custos scan ~/Library/Caches\n  custos move\n  custos custody\n  custos restore\n\nInstall:\n  ./scripts/install-cli.sh"
 )]
 struct Cli {
+    #[arg(long, global = true, value_name = "DIR")]
+    state_dir: Option<PathBuf>,
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    Info {
-        #[arg(long)]
-        json: bool,
-    },
+    Info,
     Scan {
-        path: String,
-        #[arg(long)]
-        json: bool,
+        path: Option<String>,
         #[arg(long, default_value_t = MAXIMUM_CATALOG_ENTRIES)]
         max_entries: usize,
         #[arg(long, default_value_t = DEFAULT_SCAN_DEPTH)]
@@ -44,29 +44,12 @@ enum Command {
         exclude_class: Vec<FindingKind>,
     },
     Move {
-        #[arg(long, value_name = "STATE_DIR")]
-        state_dir: String,
-        #[arg(long)]
-        grant: i64,
-        #[arg(long = "finding", value_name = "FINDING_ID")]
-        finding: String,
-        #[arg(long)]
-        json: bool,
+        target: Option<String>,
     },
     Restore {
-        #[arg(long, value_name = "STATE_DIR")]
-        state_dir: String,
-        #[arg(long = "item", value_name = "CUSTODY_ITEM_ID")]
-        item: i64,
-        #[arg(long)]
-        json: bool,
+        item: Option<i64>,
     },
-    Custody {
-        #[arg(long, value_name = "STATE_DIR")]
-        state_dir: String,
-        #[arg(long)]
-        json: bool,
-    },
+    Custody,
 }
 
 fn parse_kind(identifier: &str) -> Result<FindingKind, String> {
@@ -102,8 +85,58 @@ fn bytes(value: i64) -> String {
     }
 }
 
-fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
+fn default_scan_root() -> String {
+    if cfg!(target_os = "macos") {
+        "/".to_owned()
+    } else {
+        "/".to_owned()
+    }
+}
+
+fn default_state_directory() -> Result<PathBuf, String> {
+    if let Ok(override_dir) = env::var("CUSTOS_STATE_DIR") {
+        let path = PathBuf::from(override_dir);
+        if path.is_absolute() {
+            return Ok(path);
+        }
+        return Err("CUSTOS_STATE_DIR must be an absolute path.".to_owned());
+    }
+    if env::var_os("CUSTOS_TEST_ISOLATION").is_some() {
+        return Err(
+            "Test isolation is on. Pass --state-dir or set CUSTOS_STATE_DIR to a disposable folder."
+                .to_owned(),
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = env::var_os("HOME").ok_or_else(|| "HOME is not set.".to_owned())?;
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Custos"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let home = env::var_os("HOME").ok_or_else(|| "HOME is not set.".to_owned())?;
+        Ok(PathBuf::from(home).join(".config").join("custos"))
+    }
+}
+
+fn resolve_state_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
+    match explicit {
+        Some(path) if path.is_absolute() => Ok(path),
+        Some(_) => Err("--state-dir must be an absolute path.".to_owned()),
+        None => default_state_directory(),
+    }
+}
+
+fn open_session(state_dir: &Path) -> Session<custos_platform::NativePlatform> {
+    Session::open(custos_platform::native(), state_dir)
+}
+
+fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan, grant_id: i64) {
     println!("Folder: {}", snapshot.root_path);
+    println!("Grant: {grant_id}");
     println!("Rule set: {}", snapshot.rule_version);
     if snapshot.is_complete() {
         println!("Coverage: complete for the granted folder, within the scan limits.");
@@ -132,7 +165,7 @@ fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
     if totals.share_flag_unknown > 0 {
         println!("Share flag not reported for {} files", totals.share_flag_unknown);
     }
-    println!("Potentially reclaimable: none qualified");
+    println!("Potentially reclaimable: none (a move does not free space)");
     println!();
     println!("Preview: {}", freshness(&plan.preview));
     for reason in &plan.preview.reasons {
@@ -144,13 +177,21 @@ fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
     );
     println!("{}", plan.statement);
     for finding in &plan.findings {
+        let action = if finding.action.is_executable() {
+            "move"
+        } else {
+            "unavailable"
+        };
         println!(
-            "  [{}] {} ({} items, {})",
+            "  [{}] {} ({action}; {} items, {})",
             finding.state.title(),
             finding.display_path(),
             finding.item_count,
             bytes(finding.named_logical_bytes)
         );
+        if finding.action.is_executable() {
+            println!("    finding: {}", finding.id);
+        }
     }
     if plan.excluded_count > 0 {
         println!(
@@ -173,12 +214,91 @@ fn print_summary(snapshot: &ScanSnapshot, plan: &CleanupPlan) {
             println!("  limitation: {limitation}");
         }
     }
+    if plan.executable_count > 0 {
+        println!();
+        println!("Next: custos move");
+    }
+}
+
+fn print_mutation(outcome: &MutationOutcome, json: bool) {
+    if json {
+        match serde_json::to_string(outcome) {
+            Ok(body) => println!("{body}"),
+            Err(_) => eprintln!("Custos could not encode the mutation outcome."),
+        }
+        return;
+    }
+    let status = match outcome.status {
+        MutationStatus::Moved => "moved",
+        MutationStatus::Restored => "restored",
+        MutationStatus::OccupiedIdentical => "occupiedIdentical",
+        MutationStatus::Skipped => "skipped",
+        MutationStatus::Refused => "refused",
+    };
+    println!("{status}: {}", outcome.detail);
+    if let Some(id) = outcome.custody_item_id {
+        println!("item: {id}");
+    }
+}
+
+fn root_was_not_scanned(gap: &CoverageGap) -> bool {
+    match gap {
+        CoverageGap::RootUnavailable { .. }
+        | CoverageGap::NotDirectory
+        | CoverageGap::ContainmentUnavailable => true,
+        CoverageGap::AccessDenied { .. }
+        | CoverageGap::UnreadableName { .. }
+        | CoverageGap::VolumeBoundary { .. }
+        | CoverageGap::DescentRefused { .. }
+        | CoverageGap::IdentityChanged { .. }
+        | CoverageGap::EntryBudget
+        | CoverageGap::DepthBudget
+        | CoverageGap::Cancelled
+        | CoverageGap::ListingFailed { .. }
+        | CoverageGap::WorkerFailed { .. } => false,
+    }
+}
+
+fn finding_matches(finding: &custos_core::Finding, target: &str) -> bool {
+    finding.id == target
+        || finding.relative_path == target
+        || finding.relative_path.ends_with(target)
+        || finding.display_path() == target
+}
+
+fn move_targets(
+    session: &Session<custos_platform::NativePlatform>,
+    target: Option<&str>,
+) -> Result<Vec<(i64, String, String)>, SessionError> {
+    let view = session.view()?;
+    let mut selected = Vec::new();
+    for grant in &view.grants {
+        let outcome = session.scan(grant.id, &mut |_| {})?;
+        if !outcome.accepted {
+            continue;
+        }
+        let plan = session.plan(grant.id)?;
+        for finding in plan.findings {
+            if !finding.action.is_executable() {
+                continue;
+            }
+            let include = match target {
+                None => true,
+                Some(value) => finding_matches(&finding, value),
+            };
+            if include {
+                selected.push((grant.id, finding.id, finding.relative_path));
+            }
+        }
+    }
+    Ok(selected)
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let json = cli.json;
     match cli.command {
-        Command::Info { json } => {
+        Command::Info => {
             let info = BuildInfo::current();
             let host = custos_platform::host_facts();
             if json {
@@ -187,89 +307,224 @@ fn main() -> ExitCode {
                 println!("Custos {} (rule set {})", info.product_version, info.rule_version);
                 println!("Mutation enabled: {}", info.mutation_enabled);
                 println!("macOS {} on {}", host.operating_system_version, host.architecture);
+                match default_state_directory() {
+                    Ok(path) => println!("Settings: {}", path.display()),
+                    Err(message) => println!("Settings: {message}"),
+                }
             }
             ExitCode::SUCCESS
         }
         Command::Scan {
             path,
-            json,
             max_entries,
             max_depth,
             workers,
             exclude,
             exclude_class,
         } => {
-            let budget = ScanBudget::new(max_entries, max_depth, workers);
-            let platform = custos_platform::native();
-            let snapshot = scan(&platform, &path, budget, &CancelToken::new(), &mut |_| {});
-            let current = Revalidation {
-                root_state: platform.root_state(&path),
-                processes: platform.processes(),
+            let state_dir = match resolve_state_dir(cli.state_dir) {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!("{message}");
+                    return ExitCode::FAILURE;
+                }
             };
-            let preview = PreviewStatus::evaluate(Some((&snapshot, 1)), 1, current, platform.now_ms());
-            let exclusions = PlanExclusions {
-                paths: exclude.iter().map(String::as_str).collect(),
-                kinds: exclude_class,
+            let whole_device = path.is_none();
+            let root = path.unwrap_or_else(default_scan_root);
+            let session = open_session(&state_dir).with_budget(ScanBudget::new(
+                max_entries,
+                max_depth,
+                workers,
+            ));
+            let (grant, _) = match session.add_grant(&root) {
+                Ok(value) => value,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
             };
-            let plan = CleanupPlan::make(&snapshot.findings, &exclusions, preview);
-            if json {
-                println!("{}", json!({ "snapshot": snapshot, "plan": plan }));
-            } else {
-                print_summary(&snapshot, &plan);
+            for relative in &exclude {
+                if let Err(error) = session.add_exclusion(grant, relative) {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
             }
-            if snapshot.gaps.iter().any(root_was_not_scanned) {
+            for kind in &exclude_class {
+                if let Err(error) = session.add_class_exclusion(Some(grant), kind.as_str()) {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            let outcome = match session.scan(grant, &mut |_| {}) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if !outcome.accepted {
+                eprintln!("The scan was not kept.");
+                return ExitCode::FAILURE;
+            }
+            let plan = match session.plan(grant) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "stateDir": state_dir,
+                        "grantId": grant,
+                        "snapshot": outcome.snapshot,
+                        "plan": plan,
+                    })
+                );
+            } else {
+                if whole_device {
+                    #[cfg(target_os = "macos")]
+                    {
+                        println!(
+                            "Scanning the whole Mac from / (metadata only; many system folders will be skipped)."
+                        );
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        println!(
+                            "Scanning from / (metadata only; many system folders will be skipped)."
+                        );
+                    }
+                    println!("Settings: {}", state_dir.display());
+                    println!();
+                }
+                print_summary(&outcome.snapshot, &plan, grant);
+            }
+            if outcome.snapshot.gaps.iter().any(root_was_not_scanned) {
                 ExitCode::FAILURE
             } else {
                 ExitCode::SUCCESS
             }
         }
-        Command::Move {
-            state_dir,
-            grant,
-            finding,
-            json,
-        } => {
-            let session = Session::open(custos_platform::native(), Path::new(&state_dir));
-            match session.scan(grant, &mut |_| {}) {
-                Ok(outcome) if !outcome.accepted => {
-                    eprintln!("The scan was not kept, so nothing was moved.");
-                    ExitCode::FAILURE
+        Command::Move { target } => {
+            let state_dir = match resolve_state_dir(cli.state_dir) {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!("{message}");
+                    return ExitCode::FAILURE;
                 }
+            };
+            let session = open_session(&state_dir);
+            let targets = match move_targets(&session, target.as_deref()) {
+                Ok(value) => value,
                 Err(error) => {
                     eprintln!("{error}");
-                    ExitCode::FAILURE
+                    return ExitCode::FAILURE;
                 }
-                Ok(_) => match session.move_finding(grant, &finding) {
+            };
+            if targets.is_empty() {
+                if json {
+                    println!("[]");
+                } else {
+                    println!("Nothing to move. Run `custos scan` first.");
+                }
+                return ExitCode::SUCCESS;
+            }
+            let mut outcomes = Vec::new();
+            for (grant, finding_id, relative) in targets {
+                match session.move_finding(grant, &finding_id) {
                     Ok(outcome) => {
-                        print_mutation(&outcome, json);
-                        ExitCode::SUCCESS
+                        if !json {
+                            println!("{relative}");
+                            print_mutation(&outcome, false);
+                        }
+                        outcomes.push(outcome);
+                    }
+                    Err(error) => {
+                        eprintln!("{relative}: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            if json {
+                match serde_json::to_string(&outcomes) {
+                    Ok(body) => println!("{body}"),
+                    Err(_) => eprintln!("Custos could not encode the mutation outcomes."),
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Command::Restore { item } => {
+            let state_dir = match resolve_state_dir(cli.state_dir) {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!("{message}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let session = open_session(&state_dir);
+            let ids = match item {
+                Some(id) => vec![id],
+                None => match session.list_custody() {
+                    Ok(items) => items
+                        .into_iter()
+                        .filter(|row| {
+                            matches!(
+                                row.state,
+                                custos_store::CustodyState::CustodyConfirmed
+                                    | custos_store::CustodyState::OccupiedIdentical
+                            )
+                        })
+                        .map(|row| row.id)
+                        .collect(),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+            };
+            if ids.is_empty() {
+                if json {
+                    println!("[]");
+                } else {
+                    println!("Nothing to restore.");
+                }
+                return ExitCode::SUCCESS;
+            }
+            let mut outcomes = Vec::new();
+            for id in ids {
+                match session.restore_custody(id) {
+                    Ok(outcome) => {
+                        if !json {
+                            print_mutation(&outcome, false);
+                        }
+                        outcomes.push(outcome);
                     }
                     Err(error) => {
                         eprintln!("{error}");
-                        ExitCode::FAILURE
+                        return ExitCode::FAILURE;
                     }
-                },
-            }
-        }
-        Command::Restore {
-            state_dir,
-            item,
-            json,
-        } => {
-            let session = Session::open(custos_platform::native(), Path::new(&state_dir));
-            match session.restore_custody(item) {
-                Ok(outcome) => {
-                    print_mutation(&outcome, json);
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::FAILURE
                 }
             }
+            if json {
+                match serde_json::to_string(&outcomes) {
+                    Ok(body) => println!("{body}"),
+                    Err(_) => eprintln!("Custos could not encode the mutation outcomes."),
+                }
+            }
+            ExitCode::SUCCESS
         }
-        Command::Custody { state_dir, json } => {
-            let session = Session::open(custos_platform::native(), Path::new(&state_dir));
+        Command::Custody => {
+            let state_dir = match resolve_state_dir(cli.state_dir) {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!("{message}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let session = open_session(&state_dir);
             match session.list_custody() {
                 Ok(items) => {
                     if json {
@@ -303,42 +558,6 @@ fn main() -> ExitCode {
     }
 }
 
-fn print_mutation(outcome: &custos_session::MutationOutcome, json: bool) {
-    if json {
-        match serde_json::to_string(outcome) {
-            Ok(body) => println!("{body}"),
-            Err(_) => eprintln!("Custos could not encode the mutation outcome."),
-        }
-        return;
-    }
-    let status = match outcome.status {
-        custos_session::MutationStatus::Moved => "moved",
-        custos_session::MutationStatus::Restored => "restored",
-        custos_session::MutationStatus::OccupiedIdentical => "occupiedIdentical",
-        custos_session::MutationStatus::Skipped => "skipped",
-        custos_session::MutationStatus::Refused => "refused",
-    };
-    println!("{status}: {}", outcome.detail);
-}
-
-fn root_was_not_scanned(gap: &CoverageGap) -> bool {
-    match gap {
-        CoverageGap::RootUnavailable { .. }
-        | CoverageGap::NotDirectory
-        | CoverageGap::ContainmentUnavailable => true,
-        CoverageGap::AccessDenied { .. }
-        | CoverageGap::UnreadableName { .. }
-        | CoverageGap::VolumeBoundary { .. }
-        | CoverageGap::DescentRefused { .. }
-        | CoverageGap::IdentityChanged { .. }
-        | CoverageGap::EntryBudget
-        | CoverageGap::DepthBudget
-        | CoverageGap::Cancelled
-        | CoverageGap::ListingFailed { .. }
-        | CoverageGap::WorkerFailed { .. } => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +587,14 @@ mod tests {
         };
         assert_eq!(exclude_class, vec![FindingKind::DatabaseFile]);
         assert!(Cli::try_parse_from(["custos", "scan", "/tmp", "--exclude-class", "nope"]).is_err());
+    }
+
+    #[test]
+    fn scan_without_path_is_accepted() {
+        let cli = Cli::try_parse_from(["custos", "scan"]).expect("parse");
+        let Command::Scan { path, .. } = cli.command else {
+            panic!("expected scan");
+        };
+        assert!(path.is_none());
     }
 }

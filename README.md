@@ -103,21 +103,26 @@ Settings are stored in `~/Library/Application Support/Custos/custos.sqlite3` (sc
 
 ## Command line
 
-```sh
-cargo run -p custos-cli --release -- scan ~/Projects
-```
-
-`custos scan PATH --json` prints the scan and the cleanup preview as JSON. `--exclude-class FINDING_KIND` (for example `--exclude-class packageOrBuildDirectory`) hides a class from the preview; names are the stable identifiers in the JSON `kind` field, not display titles. `custos info` prints the build and host facts.
-
-Gated Go custody (requires a settings folder that already has a grant and scan):
+Install once:
 
 ```sh
-custos move --state-dir "$CUSTOS_STATE_DIR" --grant ID --finding FINDING_ID --json
-custos custody --state-dir "$CUSTOS_STATE_DIR" --json
-custos restore --state-dir "$CUSTOS_STATE_DIR" --item CUSTODY_ITEM_ID --json
+./scripts/install-cli.sh
 ```
 
-Moves are same-volume only, bind to device/inode/size/mtime, and never purge. The tool exits with failure when a scan root could not be opened at all.
+That puts `custos` on your `PATH` (`~/.cargo/bin`). Settings default to `~/Library/Application Support/Custos` (or `CUSTOS_STATE_DIR` / `--state-dir`).
+
+```sh
+custos scan                 # whole Mac from / (metadata only; partial where access is denied)
+custos scan ~/Projects      # one folder
+custos move                 # move every currently executable Go trim entry
+custos custody              # list held items
+custos restore              # restore every held item that can be restored
+custos info
+```
+
+Optional: `--json`, a finding path/id after `move`, or an item id after `restore`. `--exclude-class FINDING_KIND` on `scan` uses stable JSON kind names (for example `packageOrBuildDirectory`).
+
+Moves are same-volume only, bind to device/inode/size/mtime, and never purge. A full-Mac scan hits the entry budget quickly and reports partial coverage honestly.
 
 A scan reports logical, unique, and allocated bytes, plus two APFS facts per unique file: the bytes no clone or snapshot shares (unshared allocated bytes) and whether the file may share blocks. A custody move alone does not free space. Items whose names or layout match source control, credentials, databases, Claude Code or Codex state, linked Git worktrees, Time Machine and `.bak` backups, or iCloud, Dropbox, OneDrive, and other cloud-storage folders are marked protected with a reason.
 
