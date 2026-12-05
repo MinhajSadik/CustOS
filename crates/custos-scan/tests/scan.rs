@@ -769,6 +769,15 @@ fn go_build_cache_trim_entries_are_detected_and_never_executable() {
             .iter()
             .all(|finding| finding.kind != FindingKind::GoBuildCacheEntry)
     );
+    assert!(
+        with_go
+            .findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::PackageOrBuildDirectory
+                && finding.relative_path == "go-build"),
+        "with go running and no eligible entries the review row must remain: {:?}",
+        with_go.findings
+    );
 }
 
 #[test]
@@ -785,7 +794,7 @@ fn real_go_cache_layout_is_recognized() {
     );
 
     let temp = tempfile::tempdir().expect("root");
-    let cache = temp.path().join("gocache");
+    let cache = temp.path().join("go-build");
     let work = temp.path().join("src");
     fs::create_dir_all(&work).expect("src");
     write(
@@ -804,32 +813,117 @@ fn real_go_cache_layout_is_recognized() {
     assert!(status.success(), "go build under GOCACHE");
     assert!(cache.join("README").is_file());
     assert!(cache.join("trim.txt").is_file());
+    let hex_dirs = (0u8..=255)
+        .filter(|index| cache.join(format!("{index:02x}")).is_dir())
+        .count();
+    assert_eq!(hex_dirs, 256);
 
-    let snapshot = scan(
+    let parent_scan = scan(
         &MacPlatform::new(),
-        cache.to_str().expect("utf8"),
+        temp.path().to_str().expect("utf8"),
         ScanBudget::read_only_default(),
         &CancelToken::new(),
         &mut |_| {},
     );
     assert!(
-        snapshot.gaps.is_empty(),
-        "unexpected gaps: {:?}",
-        snapshot.gaps
-    );
-    assert!(
-        !snapshot
+        parent_scan
             .findings
             .iter()
             .any(|finding| finding.kind == FindingKind::PackageOrBuildDirectory
-                && finding.relative_path.is_empty()),
-        "verified go cache root should not stay as packageOrBuildDirectory: {:?}",
+                && finding.relative_path == "go-build"),
+        "fresh cache has no trim-eligible entries so the review row stays: {:?}",
+        parent_scan.findings
+    );
+
+    let mut aged = None;
+    for index in 0u8..=255 {
+        let dir = cache.join(format!("{index:02x}"));
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.len() == 66 && (name.ends_with("-a") || name.ends_with("-d")) {
+                let path = entry.path();
+                if path.is_file() {
+                    touch_mtime(&path, "202001010000");
+                    aged = Some(format!("go-build/{index:02x}/{name}"));
+                    break;
+                }
+            }
+        }
+        if aged.is_some() {
+            break;
+        }
+    }
+    let aged = aged.expect("go build should leave at least one -a or -d cache file");
+
+    let aged_scan = scan(
+        &MacPlatform::new(),
+        temp.path().to_str().expect("utf8"),
+        ScanBudget::read_only_default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert!(
+        aged_scan
+            .findings
+            .iter()
+            .all(|finding| !(finding.kind == FindingKind::PackageOrBuildDirectory
+                && finding.relative_path == "go-build")),
+        "{:?}",
+        aged_scan.findings
+    );
+    let go_findings: Vec<_> = aged_scan
+        .findings
+        .iter()
+        .filter(|finding| finding.kind == FindingKind::GoBuildCacheEntry)
+        .map(|finding| finding.relative_path.as_str())
+        .collect();
+    assert!(
+        go_findings.contains(&aged.as_str()),
+        "expected {aged} in {go_findings:?}"
+    );
+}
+
+#[test]
+fn go_trim_findings_do_not_escape_a_protected_owner() {
+    let temp = tempfile::tempdir().expect("root");
+    let cache = temp.path().join(".claude/go-build");
+    fs::create_dir_all(&cache).expect("cache");
+    write(&cache.join("README"), "Go build cache");
+    write(&cache.join("trim.txt"), "0");
+    for index in 0u8..=255 {
+        fs::create_dir_all(cache.join(format!("{index:02x}"))).expect("hex");
+    }
+    let old_name = format!("{}-a", "b".repeat(64));
+    let old_path = cache.join("ab").join(&old_name);
+    write(&old_path, "old");
+    touch_mtime(&old_path, "202001010000");
+
+    let snapshot = scan(
+        &MacPlatform::new(),
+        temp.path().to_str().expect("utf8"),
+        ScanBudget::read_only_default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert!(
+        snapshot
+            .findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::ClaudeDirectory
+                && finding.relative_path == ".claude")
+    );
+    assert!(
+        snapshot
+            .findings
+            .iter()
+            .all(|finding| finding.kind != FindingKind::GoBuildCacheEntry),
+        "{:?}",
         snapshot.findings
     );
-    let hex_dirs = (0u8..=255)
-        .filter(|index| cache.join(format!("{index:02x}")).is_dir())
-        .count();
-    assert_eq!(hex_dirs, 256);
 }
 
 #[test]

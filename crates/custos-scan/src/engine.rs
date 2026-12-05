@@ -6,9 +6,9 @@ use std::thread;
 
 use custos_core::{
     AgentReducer, Capability, CatalogEntry, CoverageGap, CoverageNote, DirectoryJob, FileIdentity,
-    FindingKind, FindingReducer, GoBuildCacheReducer, HostFacts, PROGRESS_INTERVAL, ProcessObservation,
-    RULE_VERSION, RootState, ScanBudget, ScanSnapshot, TotalsAccumulator, VolumeReading, apply_activity,
-    sort_findings,
+    FindingKind, FindingReducer, GoBuildCacheReducer, HostFacts, PROGRESS_INTERVAL, PathScope,
+    ProcessObservation, RULE_VERSION, RootState, ScanBudget, ScanSnapshot, TotalsAccumulator,
+    VolumeReading, apply_activity, sort_findings,
 };
 
 use crate::cancel::CancelToken;
@@ -309,11 +309,20 @@ pub fn scan<P: ScanPlatform>(
     let scanned_at_ms = platform.now_ms();
     let go_cache = coordinator.go_cache.finish(scanned_at_ms, &processes);
     let mut findings = coordinator.findings.into_findings();
+    let protected: Vec<String> = findings
+        .iter()
+        .filter(|finding| finding.kind.is_protected_owner())
+        .map(|finding| finding.relative_path.clone())
+        .collect();
     findings.retain(|finding| {
         !(finding.kind == FindingKind::PackageOrBuildDirectory
-            && go_cache.verified_roots.contains(&finding.relative_path))
+            && go_cache.roots_with_eligible.contains(&finding.relative_path))
     });
-    findings.extend(go_cache.findings);
+    findings.extend(go_cache.findings.into_iter().filter(|finding| {
+        !protected
+            .iter()
+            .any(|prefix| PathScope::covers(&finding.relative_path, prefix))
+    }));
     sort_findings(&mut findings);
     apply_activity(&mut findings, &processes);
     let agents = coordinator.agents.reports(&resolved_path, &processes);

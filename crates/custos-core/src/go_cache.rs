@@ -61,7 +61,7 @@ pub struct GoBuildCacheReducer {
 #[derive(Debug, Default)]
 pub struct GoCacheFinish {
     pub findings: Vec<Finding>,
-    pub verified_roots: HashSet<String>,
+    pub roots_with_eligible: HashSet<String>,
 }
 
 impl GoBuildCacheReducer {
@@ -112,23 +112,26 @@ impl GoBuildCacheReducer {
     pub fn finish(self, now_ms: i64, processes: &ProcessObservation) -> GoCacheFinish {
         let now_secs = now_ms.div_euclid(1000);
         let mut findings = Vec::new();
-        let mut verified_roots = HashSet::new();
+        let mut roots_with_eligible = HashSet::new();
         for (root_path, root) in self.roots {
             if !root.layout_verified() {
                 continue;
             }
-            verified_roots.insert(root_path.clone());
+            let before = findings.len();
             for entry in &root.candidates {
                 let decision = evaluate_candidate(entry, true, now_secs, processes);
                 if decision.is_eligible() {
                     findings.push(eligible_finding(entry, &root_path));
                 }
             }
+            if findings.len() > before {
+                roots_with_eligible.insert(root_path);
+            }
         }
         findings.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
         GoCacheFinish {
             findings,
-            verified_roots,
+            roots_with_eligible,
         }
     }
 
@@ -431,7 +434,7 @@ mod tests {
         reducer.observe(&entry("go-build/log.txt", EntryKind::Regular, 405, 1, Some(old)));
         let processes = ProcessObservation::default();
         let finished = reducer.finish(now * 1000, &processes);
-        assert!(finished.verified_roots.contains("go-build"));
+        assert!(finished.roots_with_eligible.contains("go-build"));
         assert_eq!(finished.findings.len(), 1);
         assert_eq!(finished.findings[0].relative_path, format!("go-build/ab/{eligible}"));
         assert_eq!(finished.findings[0].kind, FindingKind::GoBuildCacheEntry);
@@ -573,7 +576,7 @@ mod tests {
             Some(old),
         ));
         let finished = reducer.finish(now * 1000, &ProcessObservation::default());
-        assert!(finished.verified_roots.contains(""));
+        assert!(finished.roots_with_eligible.contains(""));
         assert_eq!(finished.findings.len(), 1);
         assert_eq!(finished.findings[0].relative_path, format!("ab/{name}"));
     }
@@ -617,7 +620,7 @@ mod tests {
             Some(old),
         ));
         let finished = reducer.finish(now * 1000, &ProcessObservation::default());
-        assert!(finished.verified_roots.contains("nested/go-build"));
+        assert!(finished.roots_with_eligible.contains("nested/go-build"));
         assert_eq!(finished.findings.len(), 1);
         assert_eq!(
             finished.findings[0].relative_path,
@@ -681,6 +684,6 @@ mod tests {
             },
         );
         assert!(blocked.findings.is_empty());
-        assert!(blocked.verified_roots.contains("go-build"));
+        assert!(blocked.roots_with_eligible.is_empty());
     }
 }
