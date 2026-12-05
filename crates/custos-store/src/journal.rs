@@ -1,6 +1,10 @@
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use rustix::io::Errno;
 use thiserror::Error;
 
 use custos_core::FileFingerprint;
@@ -94,19 +98,148 @@ pub struct CustodyJournal {
     path: PathBuf,
 }
 
+fn system_message(prefix: &str, errno: Errno) -> JournalError {
+    JournalError::Message(format!("{prefix} (system code {}).", errno.raw_os_error()))
+}
+
+#[cfg(target_os = "macos")]
+fn directory_open_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW_ANY
+}
+
+#[cfg(not(target_os = "macos"))]
+fn directory_open_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW
+}
+
+fn open_journal_directory(directory: &Path) -> Result<(PathBuf, OwnedFd), JournalError> {
+    std::fs::create_dir_all(directory).map_err(|error| {
+        JournalError::Message(format!("could not create journal folder: {error}"))
+    })?;
+    let canonical = std::fs::canonicalize(directory).map_err(|error| {
+        JournalError::Message(format!("could not resolve journal folder: {error}"))
+    })?;
+    rustix::fs::chmod(&canonical, Mode::from_raw_mode(0o700)).map_err(|errno| {
+        system_message("Custos could not restrict the custody journal folder", errno)
+    })?;
+    let descriptor = rustix::fs::open(&canonical, directory_open_flags(), Mode::empty()).map_err(
+        |errno| {
+            if errno == Errno::LOOP {
+                JournalError::Message(
+                    "The custody journal folder is a symbolic link. Custos will not follow it."
+                        .to_owned(),
+                )
+            } else {
+                system_message("Custos could not open the custody journal folder", errno)
+            }
+        },
+    )?;
+    let stat = rustix::fs::fstat(&descriptor)
+        .map_err(|errno| system_message("Custos could not check the custody journal folder", errno))?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+        return Err(JournalError::Message(
+            "The custody journal folder is not a directory.".to_owned(),
+        ));
+    }
+    Ok((canonical, descriptor))
+}
+
+fn create_exclusive_journal_file(folder: &OwnedFd) -> Result<(), JournalError> {
+    match rustix::fs::statat(folder, JOURNAL_DATABASE_NAME, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
+            Err(JournalError::Message(
+                "The custody journal is a symbolic link. Custos will not follow it.".to_owned(),
+            ))
+        }
+        Ok(_) => Err(JournalError::Message(
+            "The custody journal already exists. A disposable journal must be created exclusively."
+                .to_owned(),
+        )),
+        Err(Errno::NOENT) => {
+            let created = rustix::fs::openat(
+                folder,
+                JOURNAL_DATABASE_NAME,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                Mode::from_raw_mode(0o600),
+            )
+            .map_err(|errno| {
+                if errno == Errno::LOOP {
+                    JournalError::Message(
+                        "The custody journal is a symbolic link. Custos will not follow it."
+                            .to_owned(),
+                    )
+                } else {
+                    system_message("Custos could not create the custody journal", errno)
+                }
+            })?;
+            drop(created);
+            Ok(())
+        }
+        Err(errno) => Err(system_message(
+            "Custos could not check the custody journal",
+            errno,
+        )),
+    }
+}
+
+fn journal_still_regular(folder: &OwnedFd) -> Result<(), JournalError> {
+    let stat = rustix::fs::statat(folder, JOURNAL_DATABASE_NAME, AtFlags::SYMLINK_NOFOLLOW).map_err(
+        |errno| {
+            if errno == Errno::LOOP {
+                JournalError::Message(
+                    "The custody journal is a symbolic link. Custos will not follow it.".to_owned(),
+                )
+            } else {
+                system_message("Custos could not re-check the custody journal", errno)
+            }
+        },
+    )?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Err(JournalError::Message(
+            "The custody journal is not a regular file. It was left unchanged.".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn configure(connection: &Connection) -> Result<(), JournalError> {
+    connection.busy_timeout(Duration::from_secs(2))?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    connection.pragma_update(None, "secure_delete", true)?;
+    connection.pragma_update(None, "synchronous", "FULL")?;
+    connection.pragma_update(None, "fullfsync", true)?;
+    Ok(())
+}
+
 impl CustodyJournal {
     pub fn create_disposable(directory: &Path) -> Result<Self, JournalError> {
-        std::fs::create_dir_all(directory).map_err(|error| {
-            JournalError::Message(format!("could not create journal folder: {error}"))
-        })?;
-        let path = directory.join(JOURNAL_DATABASE_NAME);
-        let connection = Connection::open(&path)?;
-        connection.pragma_update(None, "application_id", JOURNAL_APPLICATION_ID)?;
-        connection.pragma_update(None, "user_version", JOURNAL_SCHEMA_VERSION)?;
-        connection.pragma_update(None, "foreign_keys", true)?;
-        connection.pragma_update(None, "secure_delete", true)?;
-        connection.pragma_update(None, "synchronous", "FULL")?;
-        connection.execute_batch(SCHEMA)?;
+        let (canonical, folder) = open_journal_directory(directory)?;
+        create_exclusive_journal_file(&folder)?;
+        journal_still_regular(&folder)?;
+        let path = canonical.join(JOURNAL_DATABASE_NAME);
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_EXRESCODE;
+        let mut connection = Connection::open_with_flags(&path, flags)?;
+        journal_still_regular(&folder)?;
+        configure(&connection)?;
+        let application_id: i64 = connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
+        let user_version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let tables: i64 =
+            connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
+        if application_id != 0 || user_version != 0 || tables != 0 {
+            return Err(JournalError::Message(
+                "The custody journal was not empty after exclusive create. It was left unchanged."
+                    .to_owned(),
+            ));
+        }
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(SCHEMA)?;
+        transaction.pragma_update(None, "application_id", JOURNAL_APPLICATION_ID)?;
+        transaction.pragma_update(None, "user_version", JOURNAL_SCHEMA_VERSION)?;
+        transaction.commit()?;
+        journal_still_regular(&folder)?;
         Ok(Self { connection, path })
     }
 
@@ -299,6 +432,8 @@ pub enum ReconcileDecision {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::fs;
 
     #[test]
     fn disposable_journal_records_plan_and_transitions() {
@@ -328,5 +463,43 @@ mod tests {
             journal.get(id).expect("get").expect("row").state,
             CustodyState::Restored
         );
+        let mode = fs::metadata(journal.path()).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let app: i64 = journal
+            .connection
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .expect("app id");
+        assert_eq!(app, JOURNAL_APPLICATION_ID);
+    }
+
+    #[test]
+    fn symlink_to_another_database_is_refused() {
+        let folder = tempfile::tempdir().expect("temp");
+        let foreign = folder.path().join("custos.sqlite3");
+        let connection = Connection::open(&foreign).expect("foreign");
+        connection
+            .pragma_update(None, "application_id", 0x4375_7374i64)
+            .expect("app");
+        drop(connection);
+        symlink(&foreign, folder.path().join(JOURNAL_DATABASE_NAME)).expect("symlink");
+        let error = CustodyJournal::create_disposable(folder.path()).expect_err("must refuse");
+        assert!(
+            error.to_string().contains("symbolic link")
+                || error.to_string().contains("already exists"),
+            "{error}"
+        );
+        let app: i64 = Connection::open(&foreign)
+            .expect("reopen")
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .expect("app");
+        assert_eq!(app, 0x4375_7374);
+    }
+
+    #[test]
+    fn existing_journal_file_is_refused() {
+        let folder = tempfile::tempdir().expect("temp");
+        fs::write(folder.path().join(JOURNAL_DATABASE_NAME), b"occupied").expect("write");
+        let error = CustodyJournal::create_disposable(folder.path()).expect_err("must refuse");
+        assert!(error.to_string().contains("already exists"), "{error}");
     }
 }

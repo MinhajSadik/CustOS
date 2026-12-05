@@ -243,6 +243,12 @@ pub fn move_to_custody(
         || after.size != expected.size
         || after.modified_at != expected.modified_at
     {
+        let _ = rename_exclusive(
+            custody_directory,
+            to_name.as_c_str(),
+            source_directory,
+            from_name.as_c_str(),
+        );
         return Err(CustodyError::IdentityChanged);
     }
     Ok(after)
@@ -344,6 +350,12 @@ pub fn restore_from_custody(
                 || after.size != expected.size
                 || after.modified_at != expected.modified_at
             {
+                let _ = rename_exclusive(
+                    destination_directory,
+                    to_name.as_c_str(),
+                    custody_directory,
+                    from_name.as_c_str(),
+                );
                 return Err(CustodyError::IdentityChanged);
             }
             Ok(RestoreOutcome::Restored(after))
